@@ -87,6 +87,51 @@ r.post('/attendance', need('attendance'), async (req, res) => {
   res.json({ ok: true });
 });
 
+/* ---- a supervisor's team: employees who report to the signed-in person ---- */
+async function teamLead(req: any) {
+  if (!req.user.employee_id) throw bad('Your login is not linked to an employee record, so no team is shown');
+  return req.user.employee_id as number;
+}
+
+r.get('/attendance/team', async (req, res) => {
+  const lead = await teamLead(req);
+  const d = date(req.query.date) ?? today();
+  res.json(await q(
+    `SELECT e.id employee_id, e.code, e.name, e.designation, dp.shift, dp.site_id, s.name site_name,
+            a.status, a.check_in, a.check_out, a.remarks
+     FROM employees e
+     LEFT JOIN LATERAL (SELECT * FROM deployments d WHERE d.employee_id=e.id AND d.from_date<=$2 AND (d.to_date IS NULL OR d.to_date>=$2)
+                        ORDER BY d.from_date DESC LIMIT 1) dp ON TRUE
+     LEFT JOIN sites s ON s.id=dp.site_id
+     LEFT JOIN attendance a ON a.employee_id=e.id AND a.att_date=$2
+     WHERE e.reports_to=$1 AND e.active ORDER BY e.name`, [lead, d]));
+});
+
+r.post('/attendance/team', need('attendance'), async (req, res) => {
+  const lead = await teamLead(req);
+  const d = must(date(req.body.date), 'date');
+  if (d > today()) throw bad('Attendance cannot be marked for a future date');
+  const ls = lines<any>(req.body.lines);
+  await tx(async (c) => {
+    for (const l of ls) {
+      if (!l.status) continue;
+      if (!STATUSES.includes(l.status)) throw bad(`Invalid status ${l.status}`);
+      const emp = await one<{ site_id: number | null }>(
+        `SELECT (SELECT d.site_id FROM deployments d WHERE d.employee_id=e.id AND d.from_date<=$3 AND (d.to_date IS NULL OR d.to_date>=$3)
+                 ORDER BY d.from_date DESC LIMIT 1) site_id
+         FROM employees e WHERE e.id=$1 AND e.reports_to=$2`, [l.employee_id, lead, d], c);
+      if (!emp) throw bad('You can only mark attendance for people who report to you');
+      await c.query(
+        `INSERT INTO attendance(employee_id,att_date,site_id,status,check_in,check_out,remarks,marked_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT (employee_id,att_date) DO UPDATE SET site_id=EXCLUDED.site_id, status=EXCLUDED.status, check_in=EXCLUDED.check_in,
+           check_out=EXCLUDED.check_out, remarks=EXCLUDED.remarks, marked_by=EXCLUDED.marked_by`,
+        [l.employee_id, d, emp.site_id, l.status, l.check_in || null, l.check_out || null, l.remarks || null, req.user.id]);
+    }
+  });
+  res.json({ ok: true });
+});
+
 /** Monthly summary per employee */
 r.get('/attendance/summary', async (req, res) => {
   const month = String(req.query.month ?? today().slice(0, 7));
@@ -100,7 +145,8 @@ r.get('/attendance/summary', async (req, res) => {
             COUNT(*) FILTER (WHERE a.status='L') leave, COUNT(*) FILTER (WHERE a.status='WO') week_off,
             COUNT(a.id) marked_days,
             COUNT(*) FILTER (WHERE a.status IN ('P','OT')) + 0.5 * COUNT(*) FILTER (WHERE a.status='HD') payable_days,
-            e.daily_wage
+            e.monthly_salary, e.room_rent,
+            EXTRACT(DAY FROM (${m}::date + INTERVAL '1 month' - INTERVAL '1 day'))::int days_in_month
      FROM attendance a JOIN employees e ON e.id=a.employee_id JOIN sites s ON s.id=a.site_id JOIN clients c ON c.id=s.client_id
      WHERE a.att_date >= ${m}::date AND a.att_date < (${m}::date + INTERVAL '1 month') ${w.and}
      GROUP BY e.id, s.name, c.name ORDER BY s.name, e.name`, w.params));

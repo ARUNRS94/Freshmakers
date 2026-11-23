@@ -8,7 +8,7 @@ import { MasterPage } from '../components/MasterPage';
 import { useAuth } from '../lib/auth';
 import { EmployeeMaster } from './Employees';
 
-const CATS = [{ value: 'SUPPLY', label: 'Supply goods' }, { value: 'MRP', label: 'MRP goods' }, { value: 'STORE', label: 'Store purchase' }];
+const ROUTES = [{ value: 'WAREHOUSE', label: 'Via warehouse (DC)' }, { value: 'DIRECT', label: 'Direct from vendor to site' }];
 
 export default function Masters() {
   const { kind } = useParams();
@@ -19,6 +19,10 @@ export default function Masters() {
   const customers = (lk?.clients ?? []).map((c) => ({ value: c.id, label: c.name }));
   const items = (lk?.items ?? []).map((i) => ({ value: i.id, label: `${i.name} (${i.uom})` }));
   const vendors = (lk?.vendors ?? []).map((v) => ({ value: v.id, label: v.name }));
+  const goodsTypes = (lk?.goods_types ?? []).map((g) => ({ value: g.code, label: g.name }));
+  const unitOptions = (lk?.units ?? []).map((u) => ({ value: u.code, label: `${u.code} – ${u.name}` }));
+  const categories = (lk?.item_categories ?? []).map((c) => ({ value: c.id, label: `${c.name} (${c.route === 'DIRECT' ? 'direct from vendor' : 'via warehouse'})` }));
+  const paymentTerms = (lk?.payment_terms ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.days} days)` }));
 
   switch (kind) {
     case 'regions':
@@ -38,14 +42,14 @@ export default function Masters() {
               { key: 'name', label: 'Customer', primary: true, render: (r) => <span>{r.name} <span className="muted small">{r.code}</span></span> },
               { key: 'region_name', label: 'Region' }, { key: 'site_count', label: 'Sites', align: 'right' },
               { key: 'contact_person', label: 'Contact', render: (r) => <span>{r.contact_person}<br /><span className="muted small">{r.phone}</span></span> },
-              { key: 'payment_terms_days', label: 'Terms', align: 'right', render: (r) => `${r.payment_terms_days} d` },
+              { key: 'terms_days', label: 'Payment term', render: (r) => r.payment_term_name ?? `${r.payment_terms_days} days` },
               { key: 'credit_limit', label: 'Credit limit', align: 'right', render: (r) => money(r.credit_limit) },
             ]}
             fields={[
               { key: 'code', label: 'Code', required: true }, { key: 'name', label: 'Customer name', required: true },
               { key: 'region_id', label: 'Region', type: 'select', options: regions }, { key: 'gstin', label: 'GSTIN' },
               { key: 'contact_person', label: 'Contact person' }, { key: 'phone', label: 'Phone' }, { key: 'email', label: 'Email', type: 'email' },
-              { key: 'payment_terms_days', label: 'Payment terms (days)', type: 'number', defaultValue: 30 },
+              { key: 'payment_term_id', label: 'Payment term', type: 'select', options: paymentTerms },
               { key: 'credit_limit', label: 'Credit limit (₹)', type: 'number', defaultValue: 0 },
               { key: 'billing_address', label: 'Billing address', type: 'textarea' }, { key: 'active', label: 'Active', type: 'checkbox' },
             ]} />
@@ -88,10 +92,12 @@ export default function Masters() {
         <>
           <PageHeader title="Item master" subtitle="Goods with MOQ, reorder levels and standard rates" />
           <MasterPage endpoint="/items" title="Items" canEdit={allowed('items', 'edit')} newLabel="Add item" query={qs({ category: f.category })}
-            toolbar={<select className="input" style={{ width: 'auto' }} value={f.category ?? ''} onChange={(e) => set({ category: e.target.value })} aria-label="Goods type"><option value="">All goods</option>{CATS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select>}
+            toolbar={<select className="input" style={{ width: 'auto' }} value={f.category ?? ''} onChange={(e) => set({ category: e.target.value })} aria-label="Goods type"><option value="">All goods</option>{goodsTypes.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select>}
             columns={[
               { key: 'name', label: 'Item', primary: true, render: (r) => <span>{r.name} <span className="muted small">{r.code}</span></span> },
-              { key: 'category', label: 'Type', render: (r) => <Badge>{r.category}</Badge> }, { key: 'uom', label: 'UOM' },
+              { key: 'category', label: 'Goods type', render: (r) => <Badge>{r.category}</Badge> },
+              { key: 'category_name', label: 'Category', render: (r) => <span>{r.category_name ?? '—'}{r.route === 'DIRECT' && <span className="muted small"> · direct</span>}</span> },
+              { key: 'uom', label: 'Unit' },
               { key: 'min_order_qty', label: 'MOQ', align: 'right', render: (r) => num(r.min_order_qty) },
               { key: 'reorder_level', label: 'Site reorder', align: 'right', render: (r) => num(r.reorder_level) },
               { key: 'wh_reorder_level', label: 'WH reorder', align: 'right', render: (r) => num(r.wh_reorder_level) },
@@ -102,8 +108,9 @@ export default function Masters() {
             ]}
             fields={[
               { key: 'code', label: 'Code', required: true }, { key: 'name', label: 'Name', required: true },
-              { key: 'category', label: 'Goods type', type: 'select', options: CATS, required: true },
-              { key: 'uom', label: 'Unit', type: 'select', required: true, defaultValue: 'KG', options: ['KG', 'LTR', 'PCS', 'BOX', 'PACK', 'BUNCH', 'GM', 'ML'].map((u) => ({ value: u, label: u })) },
+              { key: 'category', label: 'Goods type', type: 'select', options: goodsTypes, required: true },
+              { key: 'category_id', label: 'Category (supply route)', type: 'select', options: categories, required: true },
+              { key: 'uom', label: 'Unit', type: 'select', required: true, defaultValue: 'KG', options: unitOptions },
               { key: 'min_order_qty', label: 'Min order qty (MOQ)', type: 'number', defaultValue: 0 },
               { key: 'reorder_level', label: 'Site reorder level', type: 'number', defaultValue: 0 },
               { key: 'wh_reorder_level', label: 'Warehouse reorder level', type: 'number', defaultValue: 0 },
@@ -113,6 +120,45 @@ export default function Masters() {
               { key: 'gst_rate', label: 'GST %', type: 'number', defaultValue: 0 }, { key: 'hsn_code', label: 'HSN code' },
               { key: 'shelf_life_days', label: 'Shelf life (days)', type: 'number' }, { key: 'active', label: 'Active', type: 'checkbox' },
             ]} />
+        </>
+      );
+    case 'goods-types':
+      return (
+        <>
+          <PageHeader title="Goods type master" subtitle="How goods are classed for pricing, e.g. supply goods, MRP goods, store purchase" />
+          <MasterPage endpoint="/goods-types" title="Goods types" canEdit={allowed('items', 'edit')} newLabel="Add goods type"
+            columns={[{ key: 'name', label: 'Goods type', primary: true }, { key: 'code', label: 'Code' }, { key: 'item_count', label: 'Items', align: 'right' }]}
+            fields={[{ key: 'code', label: 'Code', required: true, hint: 'Short code, e.g. SUPPLY' }, { key: 'name', label: 'Name', required: true }, { key: 'active', label: 'Active', type: 'checkbox' }]} />
+        </>
+      );
+    case 'units':
+      return (
+        <>
+          <PageHeader title="Unit master" subtitle="Units of measure used on items" />
+          <MasterPage endpoint="/units" title="Units" canEdit={allowed('items', 'edit')} newLabel="Add unit"
+            columns={[{ key: 'code', label: 'Unit', primary: true }, { key: 'name', label: 'Name' }, { key: 'item_count', label: 'Items', align: 'right' }]}
+            fields={[{ key: 'code', label: 'Code', required: true, hint: 'e.g. KG, LTR, PCS' }, { key: 'name', label: 'Name', required: true }, { key: 'active', label: 'Active', type: 'checkbox' }]} />
+        </>
+      );
+    case 'item-categories':
+      return (
+        <>
+          <PageHeader title="Item category master" subtitle="Each category sets how its items are supplied: through the warehouse on a DC, or direct from the vendor to the site (e.g. milk)" />
+          <MasterPage endpoint="/item-categories" title="Item categories" canEdit={allowed('items', 'edit')} newLabel="Add category"
+            columns={[{ key: 'name', label: 'Category', primary: true }, { key: 'route', label: 'Supply route', render: (r) => <Badge>{r.route === 'DIRECT' ? 'Direct from vendor' : 'Via warehouse'}</Badge> },
+              { key: 'item_count', label: 'Items', align: 'right' }]}
+            fields={[{ key: 'name', label: 'Name', required: true }, { key: 'route', label: 'Supply route', type: 'select', options: ROUTES, required: true, defaultValue: 'WAREHOUSE' },
+              { key: 'active', label: 'Active', type: 'checkbox' }]} />
+        </>
+      );
+    case 'payment-terms':
+      return (
+        <>
+          <PageHeader title="Payment term master" subtitle="Terms given to customers; invoice due dates follow them" />
+          <MasterPage endpoint="/payment-terms" title="Payment terms" canEdit={allowed('payment_terms', 'edit')} newLabel="Add payment term"
+            columns={[{ key: 'name', label: 'Payment term', primary: true }, { key: 'days', label: 'Days', align: 'right' }, { key: 'notes', label: 'Notes' }, { key: 'customer_count', label: 'Customers', align: 'right' }]}
+            fields={[{ key: 'name', label: 'Name', required: true, hint: 'e.g. Net 30' }, { key: 'days', label: 'Days to pay', type: 'number', required: true, defaultValue: 30 },
+              { key: 'notes', label: 'Notes', type: 'textarea' }, { key: 'active', label: 'Active', type: 'checkbox' }]} />
         </>
       );
     case 'vendors':

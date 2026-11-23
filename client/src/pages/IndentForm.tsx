@@ -66,8 +66,10 @@ export default function IndentForm() {
     try {
       const body = { site_id: Number(siteId), required_date: reqDate, priority, notes, submit: send,
         lines: ls.map((l) => ({ item_id: Number(l.item_id), qty_requested: Number(l.qty), remarks: l.remarks })) };
-      const r = id ? (await api(`/indents/${id}`, { method: 'PUT', body }), { id }) : await api('/indents', { body });
-      toast(send ? 'Indent submitted for approval' : 'Draft saved');
+      const r: any = id ? (await api(`/indents/${id}`, { method: 'PUT', body }), { id }) : await api('/indents', { body });
+      // direct-supply items (e.g. milk) and warehouse items go on separate indents
+      if (r.indents?.length > 1) toast(`Split into ${r.indents.length} indents: ${r.indents.map((x: any) => `${x.indent_no} (${x.route === 'DIRECT' ? 'direct from vendor' : 'from warehouse'})`).join(', ')}`);
+      else toast(send ? 'Indent submitted for approval' : 'Draft saved');
       nav(`/indents/${r.id}`);
     } catch (e: any) {
       fail(e.message);

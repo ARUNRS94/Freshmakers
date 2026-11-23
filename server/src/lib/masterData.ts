@@ -7,6 +7,8 @@ export interface Ref {
   /** column written on export */
   show: string;
   noun: string;
+  /** column stored on the record (default id), e.g. a goods type is stored by its code */
+  value?: string;
 }
 
 export interface MasterField {
@@ -40,6 +42,11 @@ export interface MasterDef {
 const REGION: Ref = { table: 'regions', match: ['name', 'code'], show: 'name', noun: 'region' };
 const CLIENT: Ref = { table: 'clients', match: ['code'], show: 'code', noun: 'customer' };
 const ITEM: Ref = { table: 'items', match: ['code'], show: 'code', noun: 'item' };
+const GOODS_TYPE: Ref = { table: 'goods_types', match: ['code', 'name'], show: 'code', noun: 'goods type', value: 'code' };
+const UNIT: Ref = { table: 'units', match: ['code', 'name'], show: 'code', noun: 'unit', value: 'code' };
+const ITEM_CATEGORY: Ref = { table: 'item_categories', match: ['name'], show: 'name', noun: 'item category' };
+const EMPLOYEE: Ref = { table: 'employees', match: ['code'], show: 'code', noun: 'employee' };
+const PAYMENT_TERM: Ref = { table: 'payment_terms', match: ['name'], show: 'name', noun: 'payment term' };
 const VENDOR: Ref = { table: 'vendors', match: ['code'], show: 'code', noun: 'vendor' };
 
 const ACTIVE: MasterField = { column: 'active', label: 'Active', type: 'bool', example: 'Yes' };
@@ -67,6 +74,7 @@ export const MASTERS: MasterDef[] = [
       { column: 'email', label: 'Email', type: 'email', example: 'accounts@acme.example' },
       { column: 'billing_address', label: 'Billing Address', example: '12 Ring Road, New Delhi' },
       { column: 'payment_terms_days', label: 'Payment Terms Days', type: 'int', example: '30' },
+      { column: 'payment_term_id', label: 'Payment Term', ref: PAYMENT_TERM, example: 'Net 30' },
       { column: 'credit_limit', label: 'Credit Limit', type: 'number', example: '500000' },
       ACTIVE,
     ],
@@ -98,13 +106,38 @@ export const MASTERS: MasterDef[] = [
     ],
   },
   {
+    key: 'goods-types', label: 'Goods types', table: 'goods_types', manage: '/masters/goods-types', module: 'items', needs: [],
+    fields: [
+      { column: 'code', label: 'Code', key: true, required: true, example: 'SUPPLY' },
+      { column: 'name', label: 'Name', required: true, example: 'Supply goods' },
+      ACTIVE,
+    ],
+  },
+  {
+    key: 'units', label: 'Units', table: 'units', manage: '/masters/units', module: 'items', needs: [],
+    fields: [
+      { column: 'code', label: 'Code', key: true, required: true, example: 'KG' },
+      { column: 'name', label: 'Name', required: true, example: 'Kilogram' },
+      ACTIVE,
+    ],
+  },
+  {
+    key: 'item-categories', label: 'Item categories', table: 'item_categories', manage: '/masters/item-categories', module: 'items', needs: [],
+    fields: [
+      { column: 'name', label: 'Name', key: true, required: true, example: 'Dairy' },
+      { column: 'route', label: 'Supply Route', type: 'enum', required: true, options: ['WAREHOUSE', 'DIRECT'], example: 'DIRECT' },
+      ACTIVE,
+    ],
+  },
+  {
     key: 'items', label: 'Items', table: 'items', manage: '/masters/items',
-    module: 'items', needs: [],
+    module: 'items', needs: ['Goods types', 'Units', 'Item categories'],
     fields: [
       { column: 'code', label: 'Code', key: true, required: true, example: 'COCOA' },
       { column: 'name', label: 'Name', required: true, example: 'Cocoa Powder' },
-      { column: 'category', label: 'Goods Type', type: 'enum', required: true, options: ['SUPPLY', 'MRP', 'STORE'], example: 'SUPPLY' },
-      { column: 'uom', label: 'Unit', type: 'enum', required: true, options: ['KG', 'LTR', 'PCS', 'BOX', 'PACK', 'BUNCH', 'GM', 'ML'], example: 'KG' },
+      { column: 'category', label: 'Goods Type', required: true, ref: GOODS_TYPE, example: 'SUPPLY' },
+      { column: 'category_id', label: 'Category', required: true, ref: ITEM_CATEGORY, example: 'Coffee & Tea' },
+      { column: 'uom', label: 'Unit', required: true, ref: UNIT, example: 'KG' },
       { column: 'hsn_code', label: 'HSN Code', example: '1805' },
       { column: 'gst_rate', label: 'GST Percent', type: 'number', max: 100, example: '18' },
       { column: 'mrp', label: 'MRP', type: 'number', example: '' },
@@ -167,7 +200,9 @@ export const MASTERS: MasterDef[] = [
       { column: 'phone', label: 'Phone', example: '9810067890' },
       { column: 'email', label: 'Email', type: 'email', example: 'anil@freshmakers.example' },
       { column: 'joining_date', label: 'Joining Date', type: 'date', example: '15-06-2026' },
-      { column: 'daily_wage', label: 'Daily Wage', type: 'number', example: '750' },
+      { column: 'monthly_salary', label: 'Monthly Salary', type: 'number', example: '18000' },
+      { column: 'room_rent', label: 'Room Rent', type: 'number', example: '3000' },
+      { column: 'reports_to', label: 'Reports To', ref: EMPLOYEE, example: 'EMP0002' },
       ACTIVE,
     ],
   },

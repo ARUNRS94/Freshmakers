@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { InvoiceModal, NewInvoiceModal } from '../components/SalesInvoice';
 import { api, qs } from '../lib/api';
 import { useApi, useQueryState } from '../lib/hooks';
 import { fmtDate, money, today } from '../lib/format';
-import { Badge, Card, ErrorBox, Kpi, PageHeader, Tabs, useToast } from '../components/ui';
+import { Badge, Card, ErrorBox, Icon, Kpi, PageHeader, Tabs, useToast } from '../components/ui';
 import { Field, Input, Modal, Select } from '../components/Form';
 import { DataTable } from '../components/DataTable';
 import { SliceBar } from '../components/Filters';
@@ -12,7 +14,12 @@ import { AgeingTable } from './Payables';
 export default function Receivables() {
   const { allowed } = useAuth();
   const toast = useToast();
-  const [f, set] = useQueryState({ tab: 'invoices', status: 'UNPAID' });
+  const { tab: routeTab } = useParams();
+  const nav = useNavigate();
+  const [q0, set] = useQueryState({ status: 'UNPAID' });
+  const f: Record<string, string> = { ...q0, tab: routeTab === 'payments' ? 'receipts' : routeTab === 'ageing' ? 'ageing' : 'invoices' };
+  const [creating, setCreating] = useState(false);
+  const [viewId, setViewId] = useState<number | null>(null);
   const inv = useApi<any[]>(f.tab === 'invoices' ? `/finance/client-invoices${qs({ status: f.status === 'ALL' ? undefined : f.status, region_id: f.region_id, client_id: f.client_id, site_id: f.site_id, from: f.from, to: f.to })}` : null);
   const rec = useApi<any[]>(f.tab === 'receipts' ? `/finance/client-receipts${qs({ client_id: f.client_id, from: f.from, to: f.to })}` : null);
   const [sel, setSel] = useState<any>(null);
@@ -38,8 +45,10 @@ export default function Receivables() {
 
   return (
     <>
-      <PageHeader title="Customer receivables" subtitle="Invoices raised automatically when sites acknowledge dispatches, at the customer’s agreed rates" />
-      <Tabs value={f.tab} onChange={(t) => set({ tab: t })} tabs={[{ value: 'invoices', label: 'Invoices' }, { value: 'receipts', label: 'Receipts' }, { value: 'ageing', label: 'Ageing' }]} />
+      <PageHeader title={({ invoices: 'Sales invoices', receipts: 'Customer payments', ageing: 'Receivables ageing' } as Record<string, string>)[f.tab]}
+        subtitle="Invoices are raised automatically when a site receives a delivery challan, or created here by hand"
+        actions={f.tab === 'invoices' && allowed('receivables', 'edit') && <button className="btn" onClick={() => setCreating(true)}><Icon name="plus" size={16} /> New invoice</button>} />
+      <Tabs value={f.tab} onChange={(t) => nav(`/sales/${t === 'receipts' ? 'payments' : t}`)} tabs={[{ value: 'invoices', label: 'Invoices' }, { value: 'receipts', label: 'Payments' }, { value: 'ageing', label: 'Ageing' }]} />
       {f.tab !== 'ageing' && (
         <SliceBar values={f} set={set} show={['region', 'client', 'site', 'dates']} extra={f.tab === 'invoices' && (
           <div className="seg">
@@ -64,6 +73,7 @@ export default function Receivables() {
               { key: 'received', label: 'Received', align: 'right', sum: true, render: (b) => money(b.received, true) },
               { key: 'balance', label: 'Balance', align: 'right', sum: true, render: (b) => <strong>{money(b.balance, true)}</strong> },
               { key: 'status', label: 'Status', render: (b) => <Badge>{b.status}</Badge> },
+              { key: 'view', label: '', value: () => '', render: (b: any) => <button className="btn btn-ghost btn-sm" onClick={() => setViewId(b.id)}>View</button> },
               ...(allowed('receivables', 'edit') ? [{ key: 'act', label: '', render: (b: any) => b.status !== 'PAID' && (
                 <button className="btn btn-sm" onClick={() => { setErr(''); setForm({ amount: String(b.balance), mode: 'NEFT', reference: '', receipt_date: today() }); setSel(b); }}>Receive</button>) }] : []),
             ]} />
@@ -95,6 +105,8 @@ export default function Receivables() {
           <Field label="Reference"><Input value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} /></Field>
         </div>
       </Modal>
+      {creating && <NewInvoiceModal onClose={() => setCreating(false)} onCreated={(newId) => { setCreating(false); inv.reload(); setViewId(newId); }} />}
+      {viewId && <InvoiceModal id={viewId} onClose={() => setViewId(null)} />}
     </>
   );
 }

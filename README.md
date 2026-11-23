@@ -1,4 +1,4 @@
-# Freshmakers Ops: inventory, indents, supply and finance
+# Fresh Maker: inventory, indents, supply and finance
 
 A web app that works on phones, tablets and desktops for a beverage-ingredients supplier (46 clients, 168 sites). It tracks vendor purchases, local-market buys, warehouse-to-site dispatches, daily consumption, real-time stock, next-day requirements, indent approvals, vendor/client payments, attendance and staff deployment.
 
@@ -79,8 +79,23 @@ Production: `npm run build && npm start`. One Node process serves the API and th
 - Upgrade an existing database with `npm --prefix server run db:migrate`. It only adds to the schema and keeps your data.
 
 
+## Supply workflow
+Each **item category** has a supply route. An indent that mixes routes is split into one indent per route when submitted.
+
+| Route | Flow |
+|---|---|
+| **Via warehouse** (e.g. coffee) | Supervisor raises indent → Ops Head approves → Warehouse Executive creates a **delivery challan (DC)** from warehouse stock, partial quantities allowed → SCM Manager approves the DC (stock leaves the warehouse) → site **GRN** confirms what arrived → customer invoice is raised automatically |
+| **Direct from vendor** (e.g. milk) | Supervisor raises indent → Ops Head approves → SCM Manager approves → vendor delivers → site **GRN** records vendor, quantity and rate (stock in, vendor bill created) |
+
+- **Warehouse stock** comes in on a **PO to a vendor** and its **GRN into the warehouse**, and from site transfers back to the warehouse. It goes out on approved DCs.
+- **Transfers** run site → site or site → warehouse. A supervisor submits; stock moves only when the SCM Manager approves.
+- **PDFs** are available for POs, GRNs, DCs, site GRNs and invoices. The company name, address and GSTIN on them are set under *Users, roles & access*.
+- **Masters** for goods types, units, item categories (with route) and payment terms. Item names must be unique.
+- **Employees** have a monthly salary, a room rent allowance and a "Reports to" supervisor. A supervisor enters attendance for their team under *Attendance → My team*. Estimated pay = salary × payable days ÷ days in month + room rent.
+- **Sales:** invoices are raised automatically on site GRN of a DC, or created by hand (items or free-text lines). Customer payments, ageing and payment terms are under *Sales*.
+
 ## Key business rules
-- **Approval chain** (default Manager → Supervisor → Ops Head → CBO): stages at or below the raiser's role are skipped. Approvers can reduce quantities, reject (a reason is required) or send back to draft. After the last stage the indent goes to SCM, who fulfils it by warehouse dispatch, local purchase or a PO delivered directly to the site. Status moves to Partial or Fulfilled automatically.
+- **Approval chain** (default Ops Head; configurable under *Users, roles & access*): stages at or below the raiser's role are skipped, and direct-from-vendor indents also need the SCM Manager. Approvers can reduce quantities, reject (a reason is required) or send back to draft. Status moves to Partial or Fulfilled automatically.
 - **Stock** is the sum of `stock_ledger` movements: OPENING, GRN, LOCAL_PURCHASE, DISPATCH_OUT/IN, CONSUMPTION, WASTAGE, ADJUSTMENT, TRANSFER_OUT/IN.
 - **Client billing** uses the client-specific rate on the dispatch date. If there is none, MRP is used for MRP goods and the standard sell rate otherwise.
 

@@ -32,10 +32,11 @@ r.use('/regions', crudRouter({
 
 r.use('/clients', crudRouter({
   table: 'clients',
-  columns: ['code', 'name', 'region_id', 'gstin', 'contact_person', 'phone', 'email', 'billing_address', 'payment_terms_days', 'credit_limit', 'active'],
+  columns: ['code', 'name', 'region_id', 'gstin', 'contact_person', 'phone', 'email', 'billing_address', 'payment_terms_days', 'payment_term_id', 'credit_limit', 'active'],
   required: ['code', 'name'],
-  select: `SELECT t.*, r.name region_name, (SELECT COUNT(*)::int FROM sites s WHERE s.client_id=t.id AND s.active) site_count
-           FROM clients t LEFT JOIN regions r ON r.id=t.region_id`,
+  select: `SELECT t.*, r.name region_name, pt.name payment_term_name, COALESCE(pt.days, t.payment_terms_days) terms_days,
+                  (SELECT COUNT(*)::int FROM sites s WHERE s.client_id=t.id AND s.active) site_count
+           FROM clients t LEFT JOIN regions r ON r.id=t.region_id LEFT JOIN payment_terms pt ON pt.id=t.payment_term_id`,
   search: ['t.name', 't.code', 't.contact_person'], filters: { region_id: 't.region_id' },
   orderBy: 't.name', module: 'customers',
 }));
@@ -59,9 +60,35 @@ r.use('/warehouses', crudRouter({
 r.use('/items', crudRouter({
   table: 'items',
   columns: ['code', 'name', 'category', 'uom', 'hsn_code', 'gst_rate', 'mrp', 'min_order_qty', 'reorder_level', 'wh_reorder_level',
-    'std_purchase_rate', 'std_sale_rate', 'shelf_life_days', 'active'],
-  required: ['code', 'name', 'category', 'uom'],
+    'std_purchase_rate', 'std_sale_rate', 'shelf_life_days', 'category_id', 'active'],
+  required: ['code', 'name', 'category', 'uom', 'category_id'],
+  select: `SELECT t.*, ic.name category_name, ic.route, gt.name goods_type_name FROM items t
+           LEFT JOIN item_categories ic ON ic.id=t.category_id LEFT JOIN goods_types gt ON gt.code=t.category`,
   search: ['t.name', 't.code'], filters: { category: 't.category' }, orderBy: 't.category, t.name', module: 'items',
+}));
+
+r.use('/goods-types', crudRouter({
+  table: 'goods_types', columns: ['code', 'name', 'active'], required: ['code', 'name'],
+  select: 'SELECT t.*, (SELECT COUNT(*)::int FROM items i WHERE i.category=t.code) item_count FROM goods_types t',
+  search: ['t.code', 't.name'], orderBy: 't.name', module: 'items',
+}));
+
+r.use('/units', crudRouter({
+  table: 'units', columns: ['code', 'name', 'active'], required: ['code', 'name'],
+  select: 'SELECT t.*, (SELECT COUNT(*)::int FROM items i WHERE i.uom=t.code) item_count FROM units t',
+  search: ['t.code', 't.name'], orderBy: 't.code', module: 'items',
+}));
+
+r.use('/item-categories', crudRouter({
+  table: 'item_categories', columns: ['name', 'route', 'active'], required: ['name', 'route'],
+  select: 'SELECT t.*, (SELECT COUNT(*)::int FROM items i WHERE i.category_id=t.id) item_count FROM item_categories t',
+  search: ['t.name'], orderBy: 't.name', module: 'items',
+}));
+
+r.use('/payment-terms', crudRouter({
+  table: 'payment_terms', columns: ['name', 'days', 'notes', 'active'], required: ['name', 'days'],
+  select: 'SELECT t.*, (SELECT COUNT(*)::int FROM clients c WHERE c.payment_term_id=t.id) customer_count FROM payment_terms t',
+  search: ['t.name'], orderBy: 't.days, t.name', module: 'payment_terms',
 }));
 
 r.use('/vendors', crudRouter({
@@ -91,11 +118,11 @@ r.use('/client-rates', crudRouter({
 }));
 
 r.use('/employees', crudRouter({
-  table: 'employees', columns: ['code', 'name', 'designation', 'phone', 'email', 'joining_date', 'daily_wage', 'active'],
+  table: 'employees', columns: ['code', 'name', 'designation', 'phone', 'email', 'joining_date', 'monthly_salary', 'room_rent', 'reports_to', 'active'],
   required: ['code', 'name'],
   select: `SELECT t.*, d.site_id current_site_id, s.name current_site_name, d.shift current_shift,
-                  lu.id login_user_id, COALESCE(lu.username, lu.email) login_name, lu.active login_active, lu.must_change_password login_pending
-           FROM employees t LEFT JOIN users lu ON lu.employee_id=t.id
+                  lu.id login_user_id, COALESCE(lu.username, lu.email) login_name, lu.active login_active, lu.must_change_password login_pending, rt.name reports_to_name
+           FROM employees t LEFT JOIN users lu ON lu.employee_id=t.id LEFT JOIN employees rt ON rt.id=t.reports_to
            LEFT JOIN LATERAL (SELECT * FROM deployments d WHERE d.employee_id=t.id AND d.from_date<=CURRENT_DATE
              AND (d.to_date IS NULL OR d.to_date>=CURRENT_DATE) ORDER BY d.from_date DESC LIMIT 1) d ON TRUE
            LEFT JOIN sites s ON s.id=d.site_id`,
@@ -237,7 +264,9 @@ r.post('/users/:id/reset-password', need('users'), async (req, res) => {
   res.json({ login: target.username ?? target.email, password });
 });
 
-const ROLE_FOR_DESIGNATION: Record<string, string> = { 'Site Manager': 'MANAGER', Supervisor: 'SUPERVISOR', 'Ops Head': 'OPS_HEAD' };
+const ROLE_FOR_DESIGNATION: Record<string, string> = {
+  'Site Manager': 'MANAGER', Supervisor: 'SUPERVISOR', 'Ops Head': 'OPS_HEAD', 'SCM Manager': 'SCM', 'Warehouse Executive': 'WAREHOUSE_EXEC',
+};
 
 /** One step from an employee record to a working login: username = employee code, one-time password */
 r.post('/employees/:id/login', need('users'), async (req, res) => {
@@ -263,13 +292,19 @@ r.get('/lookups', async (req, res) => {
     q('SELECT id,name,code,region_id FROM clients WHERE active ORDER BY name'),
     q(`SELECT s.id,s.name,s.code,s.client_id,s.region_id,c.name client_name FROM sites s JOIN clients c ON c.id=s.client_id
        WHERE s.active ${scope === null ? '' : 'AND s.id = ANY($1)'} ORDER BY c.name, s.name`, scope === null ? [] : [scope]),
-    q(`SELECT id,code,name,category,uom,min_order_qty,reorder_level,std_purchase_rate,std_sale_rate,mrp,gst_rate
-       FROM items WHERE active ORDER BY category,name`),
+    q(`SELECT i.id,i.code,i.name,i.category,i.category_id,COALESCE(ic.route,'WAREHOUSE') route,i.uom,i.min_order_qty,i.reorder_level,i.std_purchase_rate,i.std_sale_rate,i.mrp,i.gst_rate
+       FROM items i LEFT JOIN item_categories ic ON ic.id=i.category_id WHERE i.active ORDER BY i.category,i.name`),
     q('SELECT id,code,name,vendor_type,payment_terms_days,lead_time_days FROM vendors WHERE active ORDER BY name'),
     q('SELECT id,code,name FROM warehouses WHERE active ORDER BY name'),
     q('SELECT id,code,name,designation FROM employees WHERE active ORDER BY name'),
   ]);
-  res.json({ regions, clients, sites, items, vendors, warehouses, employees });
+  const [goods_types, units, item_categories, payment_terms] = await Promise.all([
+    q('SELECT code,name FROM goods_types WHERE active ORDER BY name'),
+    q('SELECT code,name FROM units WHERE active ORDER BY code'),
+    q('SELECT id,name,route FROM item_categories WHERE active ORDER BY name'),
+    q('SELECT id,name,days FROM payment_terms WHERE active ORDER BY days, name'),
+  ]);
+  res.json({ regions, clients, sites, items, vendors, warehouses, employees, goods_types, units, item_categories, payment_terms });
 });
 
 /* ---- settings ---- */

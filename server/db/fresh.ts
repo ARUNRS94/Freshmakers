@@ -46,23 +46,34 @@ async function main() {
       .map((r) => `"${r.tablename}"`);
     await c.query(`TRUNCATE ${tables.join(', ')} RESTART IDENTITY CASCADE`);
 
+    // masters that other records point at
+    await c.query(`INSERT INTO goods_types(code, name) VALUES ('SUPPLY', 'Supply goods'), ('MRP', 'MRP goods'), ('STORE', 'Store purchase')`);
+    await c.query(`INSERT INTO units(code, name) VALUES ('KG', 'Kilogram'), ('GM', 'Gram'), ('LTR', 'Litre'), ('ML', 'Millilitre'),
+      ('PCS', 'Pieces'), ('BOX', 'Box'), ('PACK', 'Pack'), ('BUNCH', 'Bunch')`);
+    await c.query(`INSERT INTO payment_terms(name, days) VALUES ('Immediate', 0), ('Net 15', 15), ('Net 30', 30), ('Net 45', 45)`);
+    const dairyCat = await id(c, `INSERT INTO item_categories(name, route) VALUES ('Dairy', 'DIRECT')`, []);
+    const beverageCat = await id(c, `INSERT INTO item_categories(name, route) VALUES ('Coffee & Tea', 'WAREHOUSE')`, []);
+    const net30 = (await c.query(`SELECT id FROM payment_terms WHERE name = 'Net 30'`)).rows[0].id;
+
     const region = await id(c, `INSERT INTO regions(name, code) VALUES ('North', 'N')`, []);
-    const customer = await id(c, `INSERT INTO clients(code, name, region_id, payment_terms_days, credit_limit) VALUES ('CUST001', 'Sample Customer Pvt Ltd', $1, 30, 0)`, [region]);
+    const customer = await id(c, `INSERT INTO clients(code, name, region_id, payment_terms_days, payment_term_id, credit_limit) VALUES ('CUST001', 'Sample Customer Pvt Ltd', $1, 30, $2, 0)`, [region, net30]);
     const site1 = await id(c, `INSERT INTO sites(code, name, client_id, region_id, city) VALUES ('SITE001', 'Sample Customer – Main Office', $1, $2, 'New Delhi')`, [customer, region]);
     const site2 = await id(c, `INSERT INTO sites(code, name, client_id, region_id, city) VALUES ('SITE002', 'Sample Customer – Branch Office', $1, $2, 'Gurugram')`, [customer, region]);
     await c.query(`INSERT INTO warehouses(code, name, region_id) VALUES ('WH01', 'Central Warehouse', $1)`, [region]);
 
-    const milk = await id(c, `INSERT INTO items(code, name, category, uom, min_order_qty, reorder_level, wh_reorder_level, std_purchase_rate, std_sale_rate, gst_rate)
-      VALUES ('MILK', 'Milk (Toned)', 'SUPPLY', 'LTR', 10, 5, 50, 56, 68, 0)`, []);
-    const coffee = await id(c, `INSERT INTO items(code, name, category, uom, min_order_qty, reorder_level, wh_reorder_level, std_purchase_rate, std_sale_rate, gst_rate)
-      VALUES ('COFFEE', 'Coffee Beans (Arabica)', 'SUPPLY', 'KG', 2, 1, 10, 900, 1150, 5)`, []);
+    // milk comes straight from the vendor to the site; coffee goes through the warehouse
+    const milk = await id(c, `INSERT INTO items(code, name, category, category_id, uom, min_order_qty, reorder_level, wh_reorder_level, std_purchase_rate, std_sale_rate, gst_rate)
+      VALUES ('MILK', 'Milk (Toned)', 'SUPPLY', $1, 'LTR', 10, 5, 0, 56, 68, 0)`, [dairyCat]);
+    const coffee = await id(c, `INSERT INTO items(code, name, category, category_id, uom, min_order_qty, reorder_level, wh_reorder_level, std_purchase_rate, std_sale_rate, gst_rate)
+      VALUES ('COFFEE', 'Coffee Beans (Arabica)', 'SUPPLY', $1, 'KG', 2, 1, 10, 900, 1150, 5)`, [beverageCat]);
 
     const dairy = await id(c, `INSERT INTO vendors(code, name, vendor_type, payment_terms_days, lead_time_days) VALUES ('V001', 'Sample Supplier', 'REGULAR', 30, 2)`, []);
     await c.query(`INSERT INTO vendors(code, name, vendor_type, payment_terms_days, lead_time_days) VALUES ('V002', 'Local Market', 'LOCAL_MARKET', 0, 0)`);
     await c.query(`INSERT INTO vendor_item_rates(vendor_id, item_id, rate, effective_from) VALUES ($1, $2, 56, $4), ($1, $3, 900, $4)`, [dairy, milk, coffee, today]);
 
-    const barista = await id(c, `INSERT INTO employees(code, name, designation, joining_date, daily_wage) VALUES ('EMP0001', 'Sample Barista', 'Barista', $1, 700)`, [today]);
-    const manager = await id(c, `INSERT INTO employees(code, name, designation, joining_date, daily_wage) VALUES ('EMP0002', 'Sample Manager', 'Site Manager', $1, 1000)`, [today]);
+    // the barista reports to the supervisor, who enters the team's attendance
+    const manager = await id(c, `INSERT INTO employees(code, name, designation, joining_date, monthly_salary, room_rent) VALUES ('EMP0002', 'Sample Supervisor', 'Supervisor', $1, 30000, 0)`, [today]);
+    const barista = await id(c, `INSERT INTO employees(code, name, designation, joining_date, monthly_salary, room_rent, reports_to) VALUES ('EMP0001', 'Sample Barista', 'Barista', $1, 18000, 3000, $2)`, [today, manager]);
     await c.query(`INSERT INTO deployments(employee_id, site_id, from_date, shift) VALUES ($1, $2, $4, 'MORNING'), ($3, $2, $4, 'GENERAL')`, [barista, site1, manager, today]);
     void site2;
 

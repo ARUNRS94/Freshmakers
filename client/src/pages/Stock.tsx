@@ -7,10 +7,11 @@ import { DataTable } from '../components/DataTable';
 import { useAuth } from '../lib/auth';
 
 export default function Stock() {
-  const { isRole } = useAuth();
+  const { user } = useAuth();
   const [f, set] = useQueryState({ tab: 'site' });
   const tab = f.tab as 'site' | 'warehouse' | 'ledger';
-  const canWh = isRole('SCM', 'CBO');
+  // warehouse stock is for people not limited to particular sites (SCM, warehouse, management)
+  const canWh = user?.siteIds === null;
   return (
     <>
       <PageHeader title="Stock" subtitle="Real-time inventory from the stock ledger" />

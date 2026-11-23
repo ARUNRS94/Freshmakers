@@ -30,7 +30,7 @@ export default function Login() {
   return (
     <div className="login-wrap">
       <div className="login-hero">
-        <div className="row gap"><img src="/favicon.svg" width={40} height={40} alt="" /><strong style={{ fontSize: '1.2rem' }}>Freshmakers</strong></div>
+        <div className="row gap"><img src="/logo-192.png" width={64} height={64} alt="Fresh Maker logo" /><strong style={{ fontSize: '1.2rem' }}>Fresh Maker</strong></div>
         <div className="stack">
           <h2>Every litre, cup and rupee — tracked from vendor to site.</h2>
           <ul>
@@ -45,8 +45,9 @@ export default function Login() {
       <div className="login-panel">
         <form className="login-card card card-body" onSubmit={submit}>
           <div>
+            <img className="login-card-logo" src="/logo-192.png" width={88} height={88} alt="Fresh Maker logo" />
             <h1>Sign in</h1>
-            <p className="muted">Use your Freshmakers account</p>
+            <p className="muted">Use your Fresh Maker account</p>
           </div>
           <ErrorBox>{err}</ErrorBox>
           <Field label="Username or email">

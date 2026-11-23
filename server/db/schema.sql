@@ -520,7 +520,7 @@ INSERT INTO app_settings(key, value) VALUES
   ('indent_approval_chain', '["MANAGER","SUPERVISOR","OPS_HEAD","CBO"]'),
   ('planner_days_cover', '1'),
   ('planner_lookback_days', '7'),
-  ('company', '{"name":"Freshmakers","gstin":"","address":""}');
+  ('company', '{"name":"Fresh Maker","gstin":"","address":""}');
 
 -- ---------- FK / lookup indexes ----------
 CREATE INDEX ON indent_lines(indent_id);

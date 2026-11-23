@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { q, one, tx, Where } from '../lib/db.js';
+import { q, one, tx, Where, nextDocNo } from '../lib/db.js';
 import { need, siteFilters } from '../lib/auth.js';
-import { bad, date, num, must, today, notFound } from '../lib/http.js';
-import { audit } from '../lib/stock.js';
+import { bad, date, num, must, today, notFound, addDays, lines } from '../lib/http.js';
+import { audit, customerTermsDays } from '../lib/stock.js';
 
 const r = Router();
 
@@ -99,14 +99,55 @@ r.get('/client-invoices', async (req, res) => {
 });
 
 r.get('/client-invoices/:id', async (req, res) => {
-  const inv = await one<any>(`SELECT i.*, c.name client_name, c.gstin, c.billing_address, s.name site_name FROM v_client_invoice_status i
-     JOIN clients c ON c.id=i.client_id LEFT JOIN sites s ON s.id=i.site_id WHERE i.id=$1`, [req.params.id]);
+  const inv = await one<any>(`SELECT i.*, c.name client_name, c.code client_code, c.gstin, c.billing_address, s.name site_name, s.address site_address,
+            d.dispatch_no, pt.name payment_term_name
+     FROM v_client_invoice_status i JOIN clients c ON c.id=i.client_id LEFT JOIN sites s ON s.id=i.site_id
+     LEFT JOIN dispatches d ON d.id=i.dispatch_id LEFT JOIN payment_terms pt ON pt.id=c.payment_term_id WHERE i.id=$1`, [req.params.id]);
   if (!inv) throw notFound('Invoice');
   const [ls, rec] = await Promise.all([
-    q('SELECT l.*, it.name item_name, it.uom, it.hsn_code FROM client_invoice_lines l JOIN items it ON it.id=l.item_id WHERE invoice_id=$1', [inv.id]),
+    q(`SELECT l.*, COALESCE(it.name, l.description) item_name, it.uom, it.hsn_code FROM client_invoice_lines l
+       LEFT JOIN items it ON it.id=l.item_id WHERE invoice_id=$1 ORDER BY l.id`, [inv.id]),
     q('SELECT * FROM client_receipts WHERE invoice_id=$1 ORDER BY receipt_date', [inv.id]),
   ]);
   res.json({ ...inv, lines: ls, receipts: rec });
+});
+
+/** A manual invoice (e.g. a monthly or service charge); delivery invoices are still raised automatically on site GRN */
+r.post('/client-invoices', need('receivables'), async (req, res) => {
+  const clientId = must(num(req.body.client_id), 'Customer');
+  const siteId = num(req.body.site_id) ?? null;
+  const day = date(req.body.invoice_date) ?? today();
+  const ls = lines<any>(req.body.lines);
+  const out = await tx(async (c) => {
+    if (!(await one('SELECT 1 FROM clients WHERE id=$1', [clientId], c))) throw bad('Unknown customer');
+    if (siteId && !(await one('SELECT 1 FROM sites WHERE id=$1 AND client_id=$2', [siteId, clientId], c))) throw bad('That site does not belong to this customer');
+    const rows: { item_id: number | null; description: string | null; qty: number; rate: number; gst: number; amount: number }[] = [];
+    for (const l of ls) {
+      const qty = Number(l.qty);
+      const rate = Number(l.rate);
+      const itemId = num(l.item_id) ?? null;
+      const description = String(l.description ?? '').trim() || null;
+      if (!itemId && !description) throw bad('Each line needs an item or a description');
+      if (!(qty > 0)) throw bad('Quantity must be greater than 0');
+      if (!(rate >= 0)) throw bad('Rate cannot be negative');
+      let gst = l.gst_rate !== undefined && l.gst_rate !== '' ? Number(l.gst_rate) : 0;
+      if (itemId && (l.gst_rate === undefined || l.gst_rate === '')) gst = Number((await one<any>('SELECT gst_rate FROM items WHERE id=$1', [itemId], c))?.gst_rate ?? 0);
+      if (!(gst >= 0 && gst <= 100)) throw bad('GST must be between 0 and 100');
+      rows.push({ item_id: itemId, description, qty, rate, gst, amount: Math.round(qty * rate * 100) / 100 });
+    }
+    const amount = rows.reduce((a, r) => a + r.amount, 0);
+    const tax = Math.round(rows.reduce((a, r) => a + (r.amount * r.gst) / 100, 0) * 100) / 100;
+    const no = await nextDocNo('INV', c);
+    const inv = await one<{ id: number }>(
+      `INSERT INTO client_invoices(invoice_no,client_id,site_id,invoice_date,due_date,amount,tax_amount,notes,created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [no, clientId, siteId, day, addDays(day, await customerTermsDays(c, clientId)), amount, tax, req.body.notes || null, req.user.id], c);
+    for (const r of rows)
+      await c.query('INSERT INTO client_invoice_lines(invoice_id,item_id,description,qty,rate,amount,gst_rate) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [inv!.id, r.item_id, r.description, r.qty, r.rate, r.amount, r.gst]);
+    return { id: inv!.id, invoice_no: no };
+  });
+  res.status(201).json(out);
 });
 
 r.get('/client-receipts', async (req, res) => {

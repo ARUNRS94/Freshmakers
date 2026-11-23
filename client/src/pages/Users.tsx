@@ -6,6 +6,7 @@ import { Field, Input, Modal, Select } from '../components/Form';
 import { DataTable } from '../components/DataTable';
 import { useAuth } from '../lib/auth';
 import { CredentialsModal, type Credentials } from '../components/Credentials';
+import { clearCompanyCache } from '../lib/pdf';
 
 type AccessMap = Record<string, { view: boolean; edit: boolean }>;
 interface Role { code: string; name: string; scope: string; built_in: boolean; user_count: number; access: AccessMap }
@@ -123,6 +124,8 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
         </Card>
       )}
 
+      {allowed('settings', 'edit') && <CompanyCard />}
+
       <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? 'Edit user' : 'Add user'} wide
         footer={<>{edit?.id && !self && <button className="btn btn-ghost" style={{ marginRight: 'auto' }} onClick={resetPassword}>Reset password</button>}<button className="btn btn-ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn" disabled={busy} onClick={save}>Save</button></>}>
         <ErrorBox>{err}</ErrorBox>
@@ -175,6 +178,36 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
       </Modal>
       <CredentialsModal creds={creds} onClose={() => setCreds(null)} />
     </>
+  );
+}
+
+/** Printed at the top of purchase orders, GRNs, delivery challans and invoices */
+function CompanyCard() {
+  const toast = useToast();
+  const { data } = useApi<any>('/settings');
+  const [co, setCo] = useState<Record<string, string> | null>(null);
+  useEffect(() => {
+    if (data) setCo({ name: '', address: '', gstin: '', phone: '', email: '', ...(data.company ?? {}) });
+  }, [data]);
+  if (!co) return null;
+  const save = async () => {
+    try {
+      await api('/settings', { method: 'PUT', body: { company: co } });
+      clearCompanyCache();
+      toast('Company details saved');
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
+  };
+  const field = (k: string, label: string, span = false) => (
+    <Field label={label} className={span ? 'span-all' : ''}><Input value={co[k] ?? ''} onChange={(e) => setCo({ ...co, [k]: e.target.value })} /></Field>
+  );
+  return (
+    <Card title="Company details on documents" actions={<button className="btn btn-sm" onClick={save}>Save details</button>}>
+      <div className="form-grid">
+        {field('name', 'Company name')}{field('gstin', 'GSTIN')}{field('phone', 'Phone')}{field('email', 'Email')}{field('address', 'Address', true)}
+      </div>
+    </Card>
   );
 }
 

@@ -104,6 +104,9 @@ export async function refreshIndent(db: Db, indentId: number) {
           UNION ALL
           SELECT gl.qty_received FROM grn_lines gl JOIN grns g ON g.id=gl.grn_id JOIN purchase_orders po ON po.id=g.po_id
             WHERE po.indent_id=il.indent_id AND po.site_id IS NOT NULL AND gl.item_id=il.item_id
+          UNION ALL
+          SELECT srl.qty FROM site_receipt_lines srl JOIN site_receipts sr ON sr.id=srl.receipt_id
+            WHERE sr.indent_id=il.indent_id AND srl.item_id=il.item_id
         ) x),0)
      WHERE il.indent_id=$1`,
     [indentId],
@@ -121,6 +124,14 @@ export async function refreshIndent(db: Db, indentId: number) {
   else if (s.done > 0) status = 'PARTIAL';
   else if (['PARTIAL', 'FULFILLED'].includes(status)) status = 'APPROVED';
   if (status !== s.status) await db.query('UPDATE indents SET status=$2 WHERE id=$1', [indentId, status]);
+}
+
+/** Days a customer has to pay: their payment term, else the days on the customer record */
+export async function customerTermsDays(db: Db, clientId: number): Promise<number> {
+  const r = await one<{ days: number }>(
+    'SELECT COALESCE(pt.days, c.payment_terms_days, 30) days FROM clients c LEFT JOIN payment_terms pt ON pt.id=c.payment_term_id WHERE c.id=$1',
+    [clientId], db);
+  return r?.days ?? 30;
 }
 
 export async function audit(db: Db, userId: number | undefined, action: string, entity: string, entityId?: number, details?: unknown) {

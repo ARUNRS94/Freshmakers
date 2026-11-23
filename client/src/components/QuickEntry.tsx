@@ -58,7 +58,6 @@ export function SearchBox({ value, onChange, placeholder }: { value: string; onC
   );
 }
 
-const FILTERS = [{ value: 'ALL', label: 'All' }, { value: 'SUPPLY', label: 'Supply' }, { value: 'MRP', label: 'MRP' }, { value: 'STORE', label: 'Store' }];
 
 interface SheetProps {
   lines: Line[];
@@ -98,7 +97,8 @@ export function ItemSheet({ lines, onChange, withRate, info, suggested = {}, lea
       <div className="sheet-tools">
         <SearchBox value={term} onChange={setTerm} placeholder="Search items…" />
         <div className="chips">
-          {[...FILTERS, { value: 'PICKED', label: `Added (${picked})` }].map((c) => (
+          {[{ value: 'ALL', label: 'All' }, ...(lk?.goods_types ?? []).map((g) => ({ value: g.code, label: g.name.replace(/ goods$/i, '') })),
+            { value: 'PICKED', label: `Added (${picked})` }].map((c) => (
             <button key={c.value} type="button" className={`chip ${filter === c.value ? 'active' : ''}`} onClick={() => setFilter(c.value)}>{c.label}</button>
           ))}
         </div>

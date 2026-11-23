@@ -46,7 +46,8 @@ export const ROLE_LABEL: Record<string, string> = {
 export const STATUS_TONE: Record<string, 'green' | 'amber' | 'red' | 'blue' | 'gray' | 'teal'> = {
   OK: 'green', LOW: 'amber', OUT: 'red',
   DRAFT: 'gray', PENDING: 'amber', APPROVED: 'blue', PARTIAL: 'teal', FULFILLED: 'green', CLOSED: 'gray', REJECTED: 'red', CANCELLED: 'gray',
-  OPEN: 'amber', RECEIVED: 'green', IN_TRANSIT: 'blue', PAID: 'green',
+  OPEN: 'amber', RECEIVED: 'green', IN_TRANSIT: 'blue', PAID: 'green', PENDING_APPROVAL: 'amber',
+  DIRECT: 'teal', WAREHOUSE: 'blue',
   P: 'green', A: 'red', HD: 'amber', L: 'blue', WO: 'gray', OT: 'teal',
   SUPPLY: 'blue', MRP: 'teal', STORE: 'amber', REGULAR: 'blue', LOCAL_MARKET: 'amber',
   high: 'red', medium: 'amber', low: 'blue',

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { q, one, tx, Where, nextDocNo, setting } from '../lib/db.js';
 import { need, assertSite, siteFilters } from '../lib/auth.js';
-import { bad, date, num, must, today, addDays, lines } from '../lib/http.js';
+import { bad, date, num, must, today, addDays, lines, notFound } from '../lib/http.js';
 import { postLedger, stockQty, avgCost, ensureStock, audit, type Loc } from '../lib/stock.js';
 
 const r = Router();
@@ -217,48 +217,76 @@ r.get('/stock-counts/:id', async (req, res) => {
 });
 
 /* -------------------------------------------------------------- transfers */
+/** A supervisor submits a transfer from a site (to another site or a warehouse); stock moves only when the SCM Manager approves */
 r.post('/transfers', need('transfers'), async (req, res) => {
-  const from: Loc = { site_id: num(req.body.from_site_id) ?? null, warehouse_id: num(req.body.from_warehouse_id) ?? null };
+  const from: Loc = { site_id: num(req.body.from_site_id) ?? null, warehouse_id: null };
   const to: Loc = { site_id: num(req.body.to_site_id) ?? null, warehouse_id: num(req.body.to_warehouse_id) ?? null };
-  if (!from.site_id === !from.warehouse_id || !to.site_id === !to.warehouse_id) throw bad('Choose one source and one destination');
-  if (from.site_id && from.site_id === to.site_id) throw bad('Source and destination must differ');
-  if (from.warehouse_id && from.warehouse_id === to.warehouse_id) throw bad('Source and destination must differ');
-  if (from.site_id) assertSite(req.user, from.site_id);
-  if (to.site_id) assertSite(req.user, to.site_id);
+  if (!from.site_id) throw bad('Transfers start from a site');
+  if (!to.site_id === !to.warehouse_id) throw bad('Choose one destination: a site or a warehouse');
+  if (from.site_id === to.site_id) throw bad('Source and destination must differ');
+  assertSite(req.user, from.site_id);
   const d = date(req.body.transfer_date) ?? today();
   const ls = lines<any>(req.body.lines);
   const id = await tx(async (c) => {
     const no = await nextDocNo('TRF', c);
     const t = await one<{ id: number }>(
-      `INSERT INTO stock_transfers(transfer_no,transfer_date,from_site_id,from_warehouse_id,to_site_id,to_warehouse_id,notes,created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [no, d, from.site_id, from.warehouse_id, to.site_id, to.warehouse_id, req.body.notes ?? null, req.user.id], c);
+      `INSERT INTO stock_transfers(transfer_no,transfer_date,from_site_id,from_warehouse_id,to_site_id,to_warehouse_id,notes,created_by,status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'PENDING') RETURNING id`,
+      [no, d, from.site_id, null, to.site_id, to.warehouse_id, req.body.notes ?? null, req.user.id], c);
     for (const l of ls) {
       const qty = Number(l.qty);
       if (!(qty > 0)) throw bad('Quantity must be greater than 0');
-      await ensureStock(c, from, l.item_id, qty, 'source');
-      const rate = await avgCost(c, from, l.item_id);
+      await ensureStock(c, from, l.item_id, qty, 'the source site');
       await c.query('INSERT INTO stock_transfer_lines(transfer_id,item_id,qty) VALUES ($1,$2,$3)', [t!.id, l.item_id, qty]);
-      await postLedger(c, [
-        { ...from, txn_date: d, item_id: l.item_id, qty: -qty, rate, txn_type: 'TRANSFER_OUT', ref_type: 'TRANSFER', ref_id: t!.id, created_by: req.user.id },
-        { ...to, txn_date: d, item_id: l.item_id, qty, rate, txn_type: 'TRANSFER_IN', ref_type: 'TRANSFER', ref_id: t!.id, created_by: req.user.id },
-      ]);
     }
     return t!.id;
   });
   res.status(201).json({ id });
 });
 
+r.post('/transfers/:id/approve', need('transfer_approve'), async (req, res) => {
+  await tx(async (c) => {
+    const t = await one<any>('SELECT * FROM stock_transfers WHERE id=$1 FOR UPDATE', [req.params.id], c);
+    if (!t) throw notFound('Transfer');
+    if (t.status !== 'PENDING') throw bad('This transfer is not awaiting approval');
+    const from: Loc = { site_id: t.from_site_id, warehouse_id: t.from_warehouse_id };
+    const to: Loc = { site_id: t.to_site_id, warehouse_id: t.to_warehouse_id };
+    const day = today();
+    for (const l of await q<any>('SELECT * FROM stock_transfer_lines WHERE transfer_id=$1', [t.id], c)) {
+      const qty = Number(l.qty);
+      await ensureStock(c, from, l.item_id, qty, 'the source');
+      const rate = await avgCost(c, from, l.item_id);
+      await postLedger(c, [
+        { ...from, txn_date: day, item_id: l.item_id, qty: -qty, rate, txn_type: 'TRANSFER_OUT', ref_type: 'TRANSFER', ref_id: t.id, created_by: req.user.id },
+        { ...to, txn_date: day, item_id: l.item_id, qty, rate, txn_type: 'TRANSFER_IN', ref_type: 'TRANSFER', ref_id: t.id, created_by: req.user.id },
+      ]);
+    }
+    await c.query(`UPDATE stock_transfers SET status='APPROVED', transfer_date=$2, approved_by=$3, approved_at=now() WHERE id=$1`, [t.id, day, req.user.id]);
+  });
+  res.json({ ok: true });
+});
+
+r.post('/transfers/:id/reject', need('transfer_approve'), async (req, res) => {
+  const reason = String(req.body?.reason ?? '').trim();
+  if (!reason) throw bad('Please give a reason');
+  const row = await one(`UPDATE stock_transfers SET status='REJECTED', reject_reason=$2, approved_by=$3, approved_at=now()
+                         WHERE id=$1 AND status='PENDING' RETURNING id`, [req.params.id, reason, req.user.id]);
+  if (!row) throw bad('This transfer is not awaiting approval');
+  res.json({ ok: true });
+});
+
 r.get('/transfers', async (req, res) => {
   const w = new Where();
   if (req.user.siteIds !== null) w.add('(t.from_site_id = ANY(?) OR t.to_site_id = ANY(?))', req.user.siteIds, req.user.siteIds);
+  if (req.query.status) w.add('t.status = ?', String(req.query.status));
   res.json(await q(
-    `SELECT t.*, COALESCE(fs.name, fw.name) from_name, COALESCE(ts.name, tw.name) to_name, u.name created_by_name,
+    `SELECT t.*, COALESCE(fs.name, fw.name) from_name, COALESCE(ts.name, tw.name) to_name, u.name created_by_name, au.name approved_by_name,
             (SELECT json_agg(json_build_object('item_name', i.name, 'qty', l.qty, 'uom', i.uom))
                FROM stock_transfer_lines l JOIN items i ON i.id=l.item_id WHERE l.transfer_id=t.id) lines
      FROM stock_transfers t LEFT JOIN sites fs ON fs.id=t.from_site_id LEFT JOIN warehouses fw ON fw.id=t.from_warehouse_id
      LEFT JOIN sites ts ON ts.id=t.to_site_id LEFT JOIN warehouses tw ON tw.id=t.to_warehouse_id LEFT JOIN users u ON u.id=t.created_by
-     ${w.sql} ORDER BY t.transfer_date DESC, t.id DESC LIMIT 500`, w.params));
+     LEFT JOIN users au ON au.id=t.approved_by
+     ${w.sql} ORDER BY (t.status='PENDING') DESC, t.transfer_date DESC, t.id DESC LIMIT 500`, w.params));
 });
 
 /* --------------------------------------------- requirement planner (tomorrow) */

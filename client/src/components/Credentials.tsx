@@ -19,7 +19,7 @@ export function CredentialsModal({ creds, onClose }: { creds: Credentials | null
       setCopied('');
     }
   };
-  const all = creds ? `Freshmakers sign-in\n${window.location.origin}\nUsername: ${creds.login}\nTemporary password: ${creds.password}` : '';
+  const all = creds ? `Fresh Maker sign-in\n${window.location.origin}\nUsername: ${creds.login}\nTemporary password: ${creds.password}` : '';
   return (
     <Modal open={!!creds} onClose={onClose} title={`Sign-in details for ${creds?.name ?? ''}`}
       footer={<>

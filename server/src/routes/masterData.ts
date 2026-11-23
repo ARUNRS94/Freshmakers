@@ -53,8 +53,8 @@ async function loadRefs(def: MasterDef, db: Db = pool) {
     const byValue = new Map<string, number>();
     // reversed so the first listed column wins a clash
     for (const col of [...ref.match].reverse())
-      for (const row of rows) if (row[col] != null) byValue.set(String(row[col]).toLowerCase(), row.id);
-    refs.set(ref, { byValue, byId: new Map(rows.map((row) => [row.id, row[ref.show]])) });
+      for (const row of rows) if (row[col] != null) byValue.set(String(row[col]).toLowerCase(), row[ref.value ?? 'id']);
+    refs.set(ref, { byValue, byId: new Map(rows.map((row) => [row[ref.value ?? 'id'], row[ref.show]])) });
   }
   return refs;
 }

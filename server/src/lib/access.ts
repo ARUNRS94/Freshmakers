@@ -11,7 +11,8 @@ export interface ModuleDef {
   edit?: string[];
 }
 
-const STAFF = ['BARISTA', 'MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM', 'FINANCE'];
+const STAFF = ['BARISTA', 'MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM', 'FINANCE', 'WAREHOUSE_EXEC'];
+const WH = 'WAREHOUSE_EXEC';
 const CUSTOMER_SIDE = ['OPS_HEAD', 'CBO', 'FINANCE', 'SCM'];
 const GOODS_SIDE = ['SCM', 'CBO', 'FINANCE'];
 const SITE_ENTRY = ['BARISTA', 'MANAGER', 'SUPERVISOR', 'OPS_HEAD'];
@@ -20,20 +21,23 @@ const RAISERS = [...SITE_ENTRY, 'SCM'];
 export const MODULES = [
   { key: 'dashboard', label: 'Dashboard', group: 'Overview', view: STAFF },
   { key: 'consumption', label: 'Daily consumption', group: 'Site operations', view: SITE_ENTRY, edit: SITE_ENTRY },
-  { key: 'stock', label: 'Stock', group: 'Site operations', view: [...SITE_ENTRY, 'CBO', 'SCM'] },
-  { key: 'indents', label: 'Indents (view and raise)', group: 'Site operations', view: [...SITE_ENTRY, 'CBO', 'SCM'], edit: RAISERS },
+  { key: 'stock', label: 'Stock (sites and warehouses)', group: 'Site operations', view: [...SITE_ENTRY, 'CBO', 'SCM', WH] },
+  { key: 'indents', label: 'Indents (view and raise)', group: 'Site operations', view: [...SITE_ENTRY, 'CBO', 'SCM', WH], edit: RAISERS },
   { key: 'planner', label: 'Tomorrow’s requirement', group: 'Site operations', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM'] },
   { key: 'local_purchases', label: 'Local purchases', group: 'Site operations', view: [...RAISERS, 'CBO'], edit: RAISERS },
-  { key: 'stock_counts', label: 'Stock count', group: 'Site operations', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'SCM'], edit: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'SCM'] },
-  { key: 'transfers', label: 'Transfers', group: 'Site operations', view: ['SUPERVISOR', 'OPS_HEAD', 'SCM'], edit: ['SUPERVISOR', 'OPS_HEAD', 'SCM'] },
-  { key: 'dispatches', label: 'Dispatches', group: 'Supply chain', view: [...SITE_ENTRY, 'CBO', 'SCM'], edit: ['SCM'] },
-  { key: 'dispatch_receive', label: 'Confirm dispatch received', group: 'Supply chain', edit: ['BARISTA', 'MANAGER', 'SUPERVISOR', 'SCM'] },
-  { key: 'purchase_orders', label: 'Purchase orders', group: 'Supply chain', view: ['SCM', 'CBO', 'FINANCE', 'VENDOR', 'OPS_HEAD'], edit: ['SCM'] },
+  { key: 'stock_counts', label: 'Stock count', group: 'Site operations', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'SCM', WH], edit: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'SCM', WH] },
+  { key: 'transfers', label: 'Transfers (submit)', group: 'Site operations', view: ['SUPERVISOR', 'OPS_HEAD', 'SCM', WH], edit: ['SUPERVISOR', 'OPS_HEAD', 'SCM'] },
+  { key: 'transfer_approve', label: 'Approve transfers', group: 'Site operations', edit: ['SCM'] },
+  { key: 'dispatches', label: 'Delivery challans (create)', group: 'Supply chain', view: [...SITE_ENTRY, 'CBO', 'SCM', WH], edit: ['SCM', WH] },
+  { key: 'dc_approve', label: 'Approve delivery challans', group: 'Supply chain', edit: ['SCM'] },
+  { key: 'dispatch_receive', label: 'Site GRN (receive DCs and direct supply)', group: 'Supply chain', edit: ['BARISTA', 'MANAGER', 'SUPERVISOR', 'SCM'] },
+  { key: 'purchase_orders', label: 'Purchase orders', group: 'Supply chain', view: ['SCM', 'CBO', 'FINANCE', 'VENDOR', 'OPS_HEAD', WH], edit: ['SCM'] },
   { key: 'po_ack', label: 'Acknowledge purchase orders', group: 'Supply chain', edit: ['VENDOR', 'SCM'] },
-  { key: 'grn', label: 'Receive goods (GRN)', group: 'Supply chain', edit: ['SCM', 'MANAGER', 'SUPERVISOR'] },
+  { key: 'grn', label: 'GRN against purchase orders', group: 'Supply chain', edit: ['SCM', 'MANAGER', 'SUPERVISOR', WH] },
   { key: 'payables', label: 'Vendor payables', group: 'Finance', view: ['FINANCE', 'SCM', 'CBO', 'VENDOR'], edit: ['FINANCE'] },
-  { key: 'receivables', label: 'Customer receivables', group: 'Finance', view: ['FINANCE', 'CBO', 'OPS_HEAD'], edit: ['FINANCE'] },
-  { key: 'receipts', label: 'Receipts and ageing', group: 'Finance', view: ['FINANCE', 'CBO'] },
+  { key: 'receivables', label: 'Sales invoices', group: 'Sales', view: ['FINANCE', 'CBO', 'OPS_HEAD'], edit: ['FINANCE'] },
+  { key: 'receipts', label: 'Customer payments and ageing', group: 'Sales', view: ['FINANCE', 'CBO'] },
+  { key: 'payment_terms', label: 'Payment terms', group: 'Sales', view: CUSTOMER_SIDE, edit: ['FINANCE'] },
   { key: 'attendance', label: 'Attendance (site sheets)', group: 'People', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO'], edit: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD'] },
   { key: 'my_attendance', label: 'My attendance (check in / out)', group: 'People', edit: SITE_ENTRY },
   { key: 'employees', label: 'Employees', group: 'People', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO'], edit: ['OPS_HEAD', 'SUPERVISOR'] },
@@ -42,8 +46,8 @@ export const MODULES = [
   { key: 'regions', label: 'Region master', group: 'Masters', view: CUSTOMER_SIDE, edit: [] },
   { key: 'customers', label: 'Customer master', group: 'Masters', view: CUSTOMER_SIDE, edit: ['FINANCE'] },
   { key: 'sites', label: 'Site master', group: 'Masters', view: CUSTOMER_SIDE, edit: ['OPS_HEAD'] },
-  { key: 'warehouses', label: 'Warehouse master', group: 'Masters', view: CUSTOMER_SIDE, edit: ['SCM'] },
-  { key: 'items', label: 'Item master', group: 'Masters', view: GOODS_SIDE, edit: ['SCM'] },
+  { key: 'warehouses', label: 'Warehouse master', group: 'Masters', view: [...CUSTOMER_SIDE, WH], edit: ['SCM'] },
+  { key: 'items', label: 'Items, goods types, units and categories', group: 'Masters', view: [...GOODS_SIDE, WH], edit: ['SCM'] },
   { key: 'vendors', label: 'Vendor master', group: 'Masters', view: GOODS_SIDE, edit: ['SCM', 'FINANCE'] },
   { key: 'vendor_rates', label: 'Vendor rates', group: 'Masters', view: GOODS_SIDE, edit: ['SCM'] },
   { key: 'customer_rates', label: 'Customer rates', group: 'Masters', view: GOODS_SIDE, edit: ['FINANCE', 'CBO'] },
@@ -77,6 +81,8 @@ export const VIEW_GATES: Gate[] = [
   { path: '/dispatches', module: 'dispatches' },
   { path: '/purchase-orders', module: 'purchase_orders' },
   { path: '/purchase-orders-helper', module: 'purchase_orders', level: 'edit' },
+  { path: '/grns', module: 'purchase_orders' },
+  { path: '/site-receipts', module: 'indents' },
   { path: '/finance/vendor-bills', module: 'payables' },
   { path: '/finance/vendor-payments', module: 'payables' },
   { path: '/finance/client-invoices', module: 'receivables' },
@@ -93,6 +99,10 @@ export const VIEW_GATES: Gate[] = [
   { path: '/sites', module: 'sites' },
   { path: '/warehouses', module: 'warehouses' },
   { path: '/items', module: 'items' },
+  { path: '/goods-types', module: 'items' },
+  { path: '/units', module: 'items' },
+  { path: '/item-categories', module: 'items' },
+  { path: '/payment-terms', module: 'payment_terms' },
   { path: '/vendors', module: 'vendors' },
   { path: '/vendor-rates', module: 'vendor_rates' },
   { path: '/client-rates', module: 'customer_rates' },

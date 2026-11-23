@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import type { PoolClient } from 'pg';
 import { q, one, tx, Where, nextDocNo, setting } from '../lib/db.js';
-import { need, assertSite, canAccessSite, siteFilters, type Role, type AuthUser } from '../lib/auth.js';
+import { need, assertSite, canAccessSite, hasAccess, siteFilters, type Role, type AuthUser } from '../lib/auth.js';
 import { bad, forbidden, notFound, date, num, must, today, addDays, lines } from '../lib/http.js';
-import { postLedger, stockQty, avgCost, ensureStock, vendorRate, clientRate, refreshIndent, audit } from '../lib/stock.js';
+import { postLedger, stockQty, avgCost, ensureStock, vendorRate, clientRate, refreshIndent, audit, customerTermsDays } from '../lib/stock.js';
 
 const r = Router();
 
@@ -13,6 +13,20 @@ const RANK: Record<string, number> = { BARISTA: 1, MANAGER: 2, SUPERVISOR: 3, OP
 async function chain(): Promise<Role[]> {
   return setting<Role[]>('indent_approval_chain', ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO']);
 }
+/** Direct-from-vendor indents (e.g. milk) also need the SCM Manager's approval before the site receives */
+async function chainFor(route: string): Promise<Role[]> {
+  const ch = await chain();
+  return route === 'DIRECT' && !ch.includes('SCM') ? [...ch, 'SCM'] : ch;
+}
+
+/** Supply route per item, from its category: WAREHOUSE (via a DC) or DIRECT (vendor to site) */
+async function itemRoutes(c: PoolClient, itemIds: number[]) {
+  const rows = await q<{ id: number; route: string }>(
+    `SELECT i.id, COALESCE(ic.route, 'WAREHOUSE') route FROM items i LEFT JOIN item_categories ic ON ic.id=i.category_id WHERE i.id = ANY($1)`,
+    [itemIds], c);
+  return new Map(rows.map((r) => [r.id, r.route]));
+}
+
 /** next approval stage strictly above the given rank */
 function nextStage(ch: Role[], aboveRank: number): Role | null {
   return ch.find((s) => (RANK[s] ?? 0) > aboveRank) ?? null;
@@ -30,12 +44,14 @@ r.get('/indents', async (req, res) => {
   const st = req.query.status as string | undefined;
   if (st === 'OPEN') w.add(`i.status IN ('DRAFT','PENDING','APPROVED','PARTIAL')`);
   else if (st === 'CLOSED') w.add(`i.status IN ('FULFILLED','CLOSED','REJECTED','CANCELLED')`);
+  else if (st === 'TO_FULFIL') w.add(`i.status IN ('APPROVED','PARTIAL')`);
   else if (st) w.add('i.status = ?', st);
+  if (req.query.route) w.add('i.route = ?', String(req.query.route));
   if (req.query.from) w.add('i.indent_date >= ?', date(req.query.from));
   if (req.query.to) w.add('i.indent_date <= ?', date(req.query.to));
   if (req.query.required_date) w.add('i.required_date = ?', date(req.query.required_date));
   if (req.query.awaiting_me === 'true') {
-    if (req.user.role === 'SCM') w.add(`i.status IN ('APPROVED','PARTIAL')`);
+    if (req.user.role === 'WAREHOUSE_EXEC') w.add(`i.status IN ('APPROVED','PARTIAL') AND i.route='WAREHOUSE'`);
     else if (req.user.role !== 'ADMIN') w.add(`i.status='PENDING' AND i.current_stage = ?`, req.user.role);
     else w.add(`i.status IN ('PENDING','APPROVED','PARTIAL')`);
   }
@@ -66,11 +82,16 @@ r.get('/indents/:id', async (req, res) => {
     q(`SELECT id, lp_no, purchase_date FROM local_purchases WHERE indent_id=$1 ORDER BY id`, [ind.id]),
     q(`SELECT id, po_no, po_date, status FROM purchase_orders WHERE indent_id=$1 ORDER BY id`, [ind.id]),
   ]);
-  const ch = await chain();
+  const ch = await chainFor(ind.route);
+  const receipts = await q(`SELECT r.id, r.receipt_no, r.receipt_date, v.name vendor_name FROM site_receipts r JOIN vendors v ON v.id=r.vendor_id
+                             WHERE r.indent_id=$1 ORDER BY r.id`, [ind.id]);
+  const open = ['APPROVED', 'PARTIAL'].includes(ind.status);
   const canApprove = ind.status === 'PENDING' && (req.user.role === 'ADMIN' || req.user.role === ind.current_stage);
-  const canFulfil = ['APPROVED', 'PARTIAL'].includes(ind.status) && ['SCM', 'ADMIN'].includes(req.user.role);
-  res.json({ ...head, lines: ls, approvals, dispatches, local_purchases: lps, purchase_orders: pos, chain: ch,
-    permissions: { canApprove, canFulfil } });
+  // warehouse items go out on a delivery challan; direct items (milk) are received at the site
+  const canFulfil = open && ind.route === 'WAREHOUSE' && hasAccess(req.user, 'dispatches', 'edit');
+  const canReceive = open && ind.route === 'DIRECT' && hasAccess(req.user, 'dispatch_receive', 'edit');
+  res.json({ ...head, lines: ls, approvals, dispatches, local_purchases: lps, purchase_orders: pos, site_receipts: receipts, chain: ch,
+    permissions: { canApprove, canFulfil, canReceive } });
 });
 
 async function validateIndentLines(c: PoolClient, ls: any[]) {
@@ -83,7 +104,7 @@ async function validateIndentLines(c: PoolClient, ls: any[]) {
 }
 
 async function submitIndent(c: PoolClient, ind: any, user: AuthUser) {
-  const ch = await chain();
+  const ch = await chainFor(ind.route);
   const stage = nextStage(ch, RANK[user.role] ?? 0);
   await c.query(`UPDATE indents SET status=$2, current_stage=$3 WHERE id=$1`, [ind.id, stage ? 'PENDING' : 'APPROVED', stage]);
   await c.query(`INSERT INTO indent_approvals(indent_id,stage,action,user_id) VALUES ($1,$2,'SUBMIT',$3)`, [ind.id, user.role, user.id]);
@@ -95,21 +116,34 @@ r.post('/indents', need('indents'), async (req, res) => {
   const reqDate = must(date(req.body.required_date), 'Required date');
   if (reqDate < today()) throw bad('Required date cannot be in the past');
   const ls = lines<any>(req.body.lines);
-  const id = await tx(async (c) => {
+  const created = await tx(async (c) => {
     await validateIndentLines(c, ls);
-    const no = await nextDocNo('IND', c);
-    const ind = await one<any>(
-      `INSERT INTO indents(indent_no,site_id,required_date,priority,notes,created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [no, siteId, reqDate, req.body.priority ?? 'NORMAL', req.body.notes ?? null, req.user.id], c);
+    // one indent per supply route: milk and other direct items are split from warehouse items
+    const routes = await itemRoutes(c, ls.map((l) => Number(l.item_id)));
+    const groups = new Map<string, any[]>();
     for (const l of ls) {
-      const stock = await stockQty(c, { site_id: siteId }, l.item_id);
-      await c.query(`INSERT INTO indent_lines(indent_id,item_id,qty_requested,stock_at_request,remarks) VALUES ($1,$2,$3,$4,$5)`,
-        [ind.id, l.item_id, l.qty_requested, stock, l.remarks ?? null]);
+      const route = routes.get(Number(l.item_id)) ?? 'WAREHOUSE';
+      groups.set(route, [...(groups.get(route) ?? []), l]);
     }
-    if (req.body.submit !== false) await submitIndent(c, ind, req.user);
-    return ind.id;
+    const out: { id: number; indent_no: string; route: string }[] = [];
+    for (const route of ['WAREHOUSE', 'DIRECT']) {
+      const group = groups.get(route);
+      if (!group) continue;
+      const no = await nextDocNo('IND', c);
+      const ind = await one<any>(
+        `INSERT INTO indents(indent_no,site_id,required_date,priority,notes,created_by,route) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [no, siteId, reqDate, req.body.priority ?? 'NORMAL', req.body.notes ?? null, req.user.id, route], c);
+      for (const l of group) {
+        const stock = await stockQty(c, { site_id: siteId }, l.item_id);
+        await c.query(`INSERT INTO indent_lines(indent_id,item_id,qty_requested,stock_at_request,remarks) VALUES ($1,$2,$3,$4,$5)`,
+          [ind.id, l.item_id, l.qty_requested, stock, l.remarks ?? null]);
+      }
+      if (req.body.submit !== false) await submitIndent(c, ind, req.user);
+      out.push({ id: ind.id, indent_no: no, route });
+    }
+    return out;
   });
-  res.status(201).json({ id });
+  res.status(201).json({ id: created[0].id, indents: created });
 });
 
 r.put('/indents/:id', async (req, res) => {
@@ -120,6 +154,11 @@ r.put('/indents/:id', async (req, res) => {
     if (reqDate < today()) throw bad('Required date cannot be in the past');
     const ls = lines<any>(req.body.lines);
     await validateIndentLines(c, ls);
+    const routes = await itemRoutes(c, ls.map((l) => Number(l.item_id)));
+    if (ls.some((l) => (routes.get(Number(l.item_id)) ?? 'WAREHOUSE') !== ind.route))
+      throw bad(ind.route === 'DIRECT'
+        ? 'This indent is for items supplied direct from the vendor. Raise warehouse items on a separate indent.'
+        : 'This indent is for warehouse items. Raise direct-supply items (such as milk) on a separate indent.');
     await c.query('UPDATE indents SET required_date=$2, priority=$3, notes=$4 WHERE id=$1',
       [ind.id, reqDate, req.body.priority ?? 'NORMAL', req.body.notes ?? null]);
     await c.query('DELETE FROM indent_lines WHERE indent_id=$1', [ind.id]);
@@ -131,6 +170,68 @@ r.put('/indents/:id', async (req, res) => {
     if (req.body.submit) await submitIndent(c, ind, req.user);
   });
   res.json({ ok: true });
+});
+
+/* ======================================= SITE GRN for direct-from-vendor indents */
+r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
+  const vendorId = must(num(req.body.vendor_id), 'Vendor');
+  const day = date(req.body.receipt_date) ?? today();
+  if (day > today()) throw bad('Receipt date cannot be in the future');
+  const ls = lines<any>(req.body.lines);
+  const out = await tx(async (c) => {
+    const ind = await loadIndent(Number(req.params.id), req.user, c);
+    if (ind.route !== 'DIRECT') throw bad('Warehouse items arrive on a delivery challan. Receive them from the DC.');
+    if (!['APPROVED', 'PARTIAL'].includes(ind.status)) throw bad('This indent is not approved for receiving yet');
+    const vendor = await one<{ payment_terms_days: number }>('SELECT payment_terms_days FROM vendors WHERE id=$1', [vendorId], c);
+    if (!vendor) throw bad('Unknown vendor');
+    const no = await nextDocNo('SGRN', c);
+    const sr = await one<{ id: number }>(
+      `INSERT INTO site_receipts(receipt_no,receipt_date,indent_id,site_id,vendor_id,bill_no,notes,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+      [no, day, ind.id, ind.site_id, vendorId, req.body.bill_no || null, req.body.notes || null, req.user.id], c);
+    const billLines: { item_id: number; qty: number; rate: number; amount: number }[] = [];
+    let tax = 0;
+    for (const l of ls) {
+      const qty = Number(l.qty);
+      if (!qty) continue;
+      if (!(qty > 0)) throw bad('Quantities must be greater than 0');
+      const il = await one<any>(`SELECT il.*, it.name, it.uom, it.gst_rate, it.std_purchase_rate FROM indent_lines il JOIN items it ON it.id=il.item_id
+                                 WHERE il.id=$1 AND il.indent_id=$2`, [l.indent_line_id, ind.id], c);
+      if (!il) throw bad('That item is not on this indent');
+      const pending = Number(il.qty_approved ?? il.qty_requested) - Number(il.qty_fulfilled);
+      if (qty > pending * 1.1 + 1e-9) throw bad(`${il.name}: received ${qty} but only ${pending} ${il.uom} is pending`);
+      const given = l.rate !== undefined && l.rate !== null && l.rate !== '';
+      const rate = given ? Number(l.rate) : (await vendorRate(c, vendorId, il.item_id, day))?.rate ?? il.std_purchase_rate;
+      if (!(rate >= 0)) throw bad('Rate cannot be negative');
+      await c.query('INSERT INTO site_receipt_lines(receipt_id,indent_line_id,item_id,qty,rate) VALUES ($1,$2,$3,$4,$5)', [sr!.id, il.id, il.item_id, qty, rate]);
+      await postLedger(c, [{ site_id: ind.site_id, txn_date: day, item_id: il.item_id, qty, rate, txn_type: 'GRN', ref_type: 'SITE_GRN', ref_id: sr!.id, created_by: req.user.id }]);
+      const amount = Math.round(qty * rate * 100) / 100;
+      tax += (amount * Number(il.gst_rate ?? 0)) / 100;
+      billLines.push({ item_id: il.item_id, qty, rate, amount });
+    }
+    if (!billLines.length) throw bad('Enter at least one received quantity');
+    const total = billLines.reduce((a, b) => a + b.amount, 0);
+    const bill = await one<{ id: number }>(
+      `INSERT INTO vendor_bills(bill_no,vendor_id,bill_date,due_date,site_receipt_id,amount,tax_amount) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+      [req.body.bill_no || no, vendorId, day, addDays(day, vendor.payment_terms_days ?? 30), sr!.id, total, Math.round(tax * 100) / 100], c);
+    for (const b of billLines)
+      await c.query('INSERT INTO vendor_bill_lines(bill_id,item_id,qty,rate,amount) VALUES ($1,$2,$3,$4,$5)', [bill!.id, b.item_id, b.qty, b.rate, b.amount]);
+    await refreshIndent(c, ind.id);
+    return { id: sr!.id, receipt_no: no };
+  });
+  res.status(201).json(out);
+});
+
+r.get('/site-receipts/:id', async (req, res) => {
+  const sr = await one<any>(
+    `SELECT r.*, s.name site_name, s.address site_address, s.city site_city, c.name client_name, v.name vendor_name, v.gstin vendor_gstin,
+            v.address vendor_address, i.indent_no, u.name created_by_name
+     FROM site_receipts r JOIN sites s ON s.id=r.site_id JOIN clients c ON c.id=s.client_id JOIN vendors v ON v.id=r.vendor_id
+     JOIN indents i ON i.id=r.indent_id LEFT JOIN users u ON u.id=r.created_by WHERE r.id=$1`, [req.params.id]);
+  if (!sr) throw notFound('Site GRN');
+  assertSite(req.user, sr.site_id);
+  const ls = await q(`SELECT l.*, i.code item_code, i.name item_name, i.uom FROM site_receipt_lines l JOIN items i ON i.id=l.item_id
+                      WHERE l.receipt_id=$1 ORDER BY l.id`, [sr.id]);
+  res.json({ ...sr, lines: ls });
 });
 
 r.post('/indents/:id/:action', async (req, res) => {
@@ -168,7 +269,7 @@ r.post('/indents/:id/:action', async (req, res) => {
           if (Number(l.qty_approved) < 0) throw bad('Approved quantity cannot be negative');
           await c.query('UPDATE indent_lines SET qty_approved=$3 WHERE id=$1 AND indent_id=$2', [l.id, ind.id, l.qty_approved]);
         }
-        const ch = await chain();
+        const ch = await chainFor(ind.route);
         const stage = nextStage(ch, RANK[ind.current_stage] ?? 0);
         await c.query(`UPDATE indents SET status=$2, current_stage=$3 WHERE id=$1`, [ind.id, stage ? 'PENDING' : 'APPROVED', stage]);
         await log('APPROVE', ind.current_stage);
@@ -222,7 +323,8 @@ r.get('/purchase-orders/:id', async (req, res) => {
   w.add('p.id = ?', Number(req.params.id));
   vendorScope(req, w);
   const head = await one(
-    `SELECT p.*, v.name vendor_name, v.payment_terms_days, v.payment_terms_text, COALESCE(wh.name, s.name) deliver_to, i.indent_no
+    `SELECT p.*, v.name vendor_name, v.payment_terms_days, v.payment_terms_text, v.gstin vendor_gstin, v.address vendor_address, v.phone vendor_phone,
+            COALESCE(wh.name, s.name) deliver_to, COALESCE(wh.address, s.address) deliver_address, i.indent_no
      FROM purchase_orders p JOIN vendors v ON v.id=p.vendor_id LEFT JOIN warehouses wh ON wh.id=p.warehouse_id
      LEFT JOIN sites s ON s.id=p.site_id LEFT JOIN indents i ON i.id=p.indent_id ${w.sql}`, w.params);
   if (!head) throw notFound('Purchase order');
@@ -234,6 +336,20 @@ r.get('/purchase-orders/:id', async (req, res) => {
        FROM grns g LEFT JOIN users u ON u.id=g.created_by WHERE po_id=$1 ORDER BY g.id`, [req.params.id]),
   ]);
   res.json({ ...head, lines: ls, grns });
+});
+
+r.get('/grns/:id', async (req, res) => {
+  const g = await one<any>(
+    `SELECT g.*, p.po_no, p.vendor_id, p.site_id, p.warehouse_id, v.name vendor_name, v.gstin vendor_gstin, v.address vendor_address,
+            COALESCE(wh.name, s.name) deliver_to, COALESCE(wh.address, s.address) deliver_address, u.name created_by_name
+     FROM grns g JOIN purchase_orders p ON p.id=g.po_id JOIN vendors v ON v.id=p.vendor_id LEFT JOIN warehouses wh ON wh.id=p.warehouse_id
+     LEFT JOIN sites s ON s.id=p.site_id LEFT JOIN users u ON u.id=g.created_by WHERE g.id=$1`, [req.params.id]);
+  if (!g) throw notFound('GRN');
+  if (g.site_id) assertSite(req.user, g.site_id);
+  if (req.user.role === 'VENDOR' && g.vendor_id !== req.user.vendor_id) throw notFound('GRN');
+  const ls = await q(`SELECT gl.*, i.code item_code, i.name item_name, i.uom FROM grn_lines gl JOIN items i ON i.id=gl.item_id
+                      WHERE gl.grn_id=$1 ORDER BY gl.id`, [g.id]);
+  res.json({ ...g, lines: ls });
 });
 
 /** Price + MOQ hints for building a PO */
@@ -318,7 +434,7 @@ r.post('/purchase-orders/:id/grn', need('grn'), async (req, res) => {
     if (!po) throw notFound('Purchase order');
     if (!['OPEN', 'PARTIAL'].includes(po.status)) throw bad('This PO is not open for receiving');
     if (po.site_id) assertSite(req.user, po.site_id);
-    else if (!['SCM', 'ADMIN'].includes(req.user.role)) throw forbidden('Only SCM can receive into the warehouse');
+    else if (req.user.siteIds !== null) throw forbidden('Only warehouse or supply chain staff can receive into the warehouse');
     const no = await nextDocNo('GRN', c);
     const g = await one<any>('INSERT INTO grns(grn_no,po_id,grn_date,vendor_invoice_no,notes,created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
       [no, po.id, grnDate, req.body.vendor_invoice_no ?? null, req.body.notes ?? null, req.user.id], c);
@@ -444,9 +560,11 @@ r.get('/dispatches', async (req, res) => {
 
 r.get('/dispatches/:id', async (req, res) => {
   const d = await one<any>(
-    `SELECT d.*, s.name site_name, c.name client_name, wh.name warehouse_name, i.indent_no, u.name received_by_name
+    `SELECT d.*, s.name site_name, s.address site_address, s.city site_city, c.name client_name, c.gstin client_gstin,
+            wh.name warehouse_name, wh.address warehouse_address, i.indent_no, u.name received_by_name, cu.name created_by_name, au.name approved_by_name
      FROM dispatches d JOIN sites s ON s.id=d.site_id JOIN clients c ON c.id=s.client_id JOIN warehouses wh ON wh.id=d.warehouse_id
-     LEFT JOIN indents i ON i.id=d.indent_id LEFT JOIN users u ON u.id=d.received_by WHERE d.id=$1`, [req.params.id]);
+     LEFT JOIN indents i ON i.id=d.indent_id LEFT JOIN users u ON u.id=d.received_by LEFT JOIN users cu ON cu.id=d.created_by
+     LEFT JOIN users au ON au.id=d.approved_by WHERE d.id=$1`, [req.params.id]);
   if (!d) throw notFound('Dispatch');
   assertSite(req.user, d.site_id);
   const ls = await q(`SELECT l.*, i.code item_code, i.name item_name, i.uom FROM dispatch_lines l JOIN items i ON i.id=l.item_id
@@ -454,44 +572,91 @@ r.get('/dispatches/:id', async (req, res) => {
   res.json({ ...d, lines: ls });
 });
 
+/** A delivery challan is raised against an approved warehouse indent (partial quantities allowed) and waits for the SCM Manager */
 r.post('/dispatches', need('dispatches'), async (req, res) => {
   const whId = must(num(req.body.warehouse_id), 'Warehouse');
-  const siteId = must(num(req.body.site_id), 'Site');
+  let siteId = num(req.body.site_id);
   const d = date(req.body.dispatch_date) ?? today();
   const ls = lines<any>(req.body.lines);
-  const id = await tx(async (c) => {
-    const site = await one<any>('SELECT client_id FROM sites WHERE id=$1', [siteId], c);
-    if (!site) throw bad('Unknown site');
+  const out = await tx(async (c) => {
     const indentId = num(req.body.indent_id) ?? null;
+    let indentLines: any[] = [];
     if (indentId) {
-      const ind = await one<any>('SELECT site_id, status FROM indents WHERE id=$1 FOR UPDATE', [indentId], c);
-      if (!ind || ind.site_id !== siteId) throw bad('Indent does not belong to this site');
+      const ind = await one<any>('SELECT site_id, status, route FROM indents WHERE id=$1 FOR UPDATE', [indentId], c);
+      if (!ind) throw bad('Indent not found');
+      if (siteId && ind.site_id !== siteId) throw bad('Indent does not belong to this site');
+      siteId = ind.site_id;
+      if (ind.route !== 'WAREHOUSE') throw bad('This indent is supplied direct from the vendor, not from the warehouse');
       if (!['APPROVED', 'PARTIAL'].includes(ind.status)) throw bad('Indent is not approved for fulfilment');
+      indentLines = await q(`SELECT il.*, it.name item_name, it.uom FROM indent_lines il JOIN items it ON it.id=il.item_id WHERE il.indent_id=$1`, [indentId], c);
     }
-    const no = await nextDocNo('DSP', c);
+    const site = siteId ? await one<any>('SELECT client_id FROM sites WHERE id=$1', [siteId], c) : undefined;
+    if (!site) throw bad('Choose the site to deliver to');
+    const no = await nextDocNo('DC', c);
     const disp = await one<any>(
-      `INSERT INTO dispatches(dispatch_no,dispatch_date,warehouse_id,site_id,indent_id,vehicle_no,driver_name,notes,created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      `INSERT INTO dispatches(dispatch_no,dispatch_date,warehouse_id,site_id,indent_id,vehicle_no,driver_name,notes,created_by,status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'PENDING_APPROVAL') RETURNING id`,
       [no, d, whId, siteId, indentId, req.body.vehicle_no ?? null, req.body.driver_name ?? null, req.body.notes ?? null, req.user.id], c);
     let count = 0;
     for (const l of ls) {
       const qty = Number(l.qty_dispatched);
       if (!qty) continue;
-      if (!(qty > 0)) throw bad('Dispatch quantity must be greater than 0');
-      await ensureStock(c, { warehouse_id: whId }, l.item_id, qty, 'warehouse');
-      const cost = await avgCost(c, { warehouse_id: whId }, l.item_id);
-      const sale = l.sale_rate !== undefined && l.sale_rate !== '' ? Number(l.sale_rate) : await clientRate(c, site.client_id, l.item_id, d);
+      if (!(qty > 0)) throw bad('Quantity must be greater than 0');
+      let itemId = Number(l.item_id);
+      let indentLineId: number | null = null;
+      if (indentId) {
+        const il = indentLines.find((x) => x.id === Number(l.indent_line_id)) ?? indentLines.find((x) => x.item_id === itemId);
+        if (!il) throw bad('That item is not on the indent');
+        const remaining = Number(il.qty_approved ?? il.qty_requested) - Number(il.qty_fulfilled);
+        if (qty > remaining + 1e-9) throw bad(`${il.item_name}: only ${remaining} ${il.uom} is still to be sent on this indent`);
+        itemId = il.item_id;
+        indentLineId = il.id;
+        il.qty_fulfilled = Number(il.qty_fulfilled) + qty;
+      }
+      await ensureStock(c, { warehouse_id: whId }, itemId, qty, 'the warehouse');
+      const cost = await avgCost(c, { warehouse_id: whId }, itemId);
+      const sale = l.sale_rate !== undefined && l.sale_rate !== '' ? Number(l.sale_rate) : await clientRate(c, site.client_id, itemId, d);
       await c.query(`INSERT INTO dispatch_lines(dispatch_id,item_id,indent_line_id,qty_dispatched,cost_rate,sale_rate) VALUES ($1,$2,$3,$4,$5,$6)`,
-        [disp.id, l.item_id, l.indent_line_id ?? null, qty, cost, sale]);
-      await postLedger(c, [{ warehouse_id: whId, txn_date: d, item_id: l.item_id, qty: -qty, rate: cost, txn_type: 'DISPATCH_OUT',
-        ref_type: 'DISPATCH', ref_id: disp.id, created_by: req.user.id }]);
+        [disp.id, itemId, indentLineId, qty, cost, sale]);
       count++;
     }
-    if (!count) throw bad('Enter at least one dispatch quantity');
+    if (!count) throw bad('Enter at least one quantity to send');
     if (indentId) await refreshIndent(c, indentId);
-    return disp.id;
+    return { id: disp.id, dispatch_no: no };
   });
-  res.status(201).json({ id });
+  res.status(201).json(out);
+});
+
+/** The SCM Manager approves a DC; only then does stock leave the warehouse */
+r.post('/dispatches/:id/approve', need('dc_approve'), async (req, res) => {
+  await tx(async (c) => {
+    const d = await one<any>('SELECT * FROM dispatches WHERE id=$1 FOR UPDATE', [req.params.id], c);
+    if (!d) throw notFound('Delivery challan');
+    if (d.status !== 'PENDING_APPROVAL') throw bad('This DC is not awaiting approval');
+    const day = today();
+    for (const l of await q<any>('SELECT * FROM dispatch_lines WHERE dispatch_id=$1', [d.id], c)) {
+      await ensureStock(c, { warehouse_id: d.warehouse_id }, l.item_id, Number(l.qty_dispatched), 'the warehouse');
+      const cost = await avgCost(c, { warehouse_id: d.warehouse_id }, l.item_id);
+      await c.query('UPDATE dispatch_lines SET cost_rate=$2 WHERE id=$1', [l.id, cost]);
+      await postLedger(c, [{ warehouse_id: d.warehouse_id, txn_date: day, item_id: l.item_id, qty: -Number(l.qty_dispatched), rate: cost,
+        txn_type: 'DISPATCH_OUT', ref_type: 'DISPATCH', ref_id: d.id, created_by: req.user.id }]);
+    }
+    await c.query(`UPDATE dispatches SET status='IN_TRANSIT', dispatch_date=$2, approved_by=$3, approved_at=now() WHERE id=$1`, [d.id, day, req.user.id]);
+  });
+  res.json({ ok: true });
+});
+
+r.post('/dispatches/:id/reject', need('dc_approve'), async (req, res) => {
+  const reason = String(req.body?.reason ?? '').trim();
+  if (!reason) throw bad('Please give a reason');
+  await tx(async (c) => {
+    const d = await one<any>('SELECT * FROM dispatches WHERE id=$1 FOR UPDATE', [req.params.id], c);
+    if (!d) throw notFound('Delivery challan');
+    if (d.status !== 'PENDING_APPROVAL') throw bad('This DC is not awaiting approval');
+    await c.query(`UPDATE dispatches SET status='CANCELLED', reject_reason=$2, approved_by=$3, approved_at=now() WHERE id=$1`, [d.id, reason, req.user.id]);
+    if (d.indent_id) await refreshIndent(c, d.indent_id);
+  });
+  res.json({ ok: true });
 });
 
 r.post('/dispatches/:id/receive', need('dispatch_receive'), async (req, res) => {
@@ -499,7 +664,8 @@ r.post('/dispatches/:id/receive', need('dispatch_receive'), async (req, res) => 
     const d = await one<any>('SELECT d.*, s.client_id FROM dispatches d JOIN sites s ON s.id=d.site_id WHERE d.id=$1 FOR UPDATE OF d', [req.params.id], c);
     if (!d) throw notFound('Dispatch');
     assertSite(req.user, d.site_id);
-    if (d.status !== 'IN_TRANSIT') throw bad('Dispatch already received or cancelled');
+    if (d.status === 'PENDING_APPROVAL') throw bad('This DC is waiting for the SCM Manager to approve it');
+    if (d.status !== 'IN_TRANSIT') throw bad('This DC has already been received or cancelled');
     const recvDate = date(req.body.received_date) ?? today();
     const given = new Map<number, number>((req.body.lines ?? []).map((l: any) => [Number(l.id), Number(l.qty_received)]));
     const ls = await q<any>('SELECT * FROM dispatch_lines WHERE dispatch_id=$1', [d.id], c);
@@ -522,12 +688,12 @@ r.post('/dispatches/:id/receive', need('dispatch_receive'), async (req, res) => 
     let invoiceId: number | null = null;
     const amount = invLines.reduce((s, x) => s + x.amount, 0);
     if (amount > 0) {
-      const cl = await one<any>('SELECT payment_terms_days FROM clients WHERE id=$1', [d.client_id], c);
+      const termsDays = await customerTermsDays(c, d.client_id);
       const no = await nextDocNo('INV', c);
       const inv = await one<any>(
         `INSERT INTO client_invoices(invoice_no,client_id,site_id,dispatch_id,invoice_date,due_date,amount,tax_amount)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-        [no, d.client_id, d.site_id, d.id, recvDate, addDays(recvDate, cl?.payment_terms_days ?? 30), amount, Math.round(tax * 100) / 100], c);
+        [no, d.client_id, d.site_id, d.id, recvDate, addDays(recvDate, termsDays), amount, Math.round(tax * 100) / 100], c);
       for (const x of invLines)
         await c.query('INSERT INTO client_invoice_lines(invoice_id,item_id,qty,rate,amount) VALUES ($1,$2,$3,$4,$5)', [inv.id, x.item_id, x.qty, x.rate, x.amount]);
       invoiceId = inv.id;
@@ -541,7 +707,7 @@ r.post('/dispatches/:id/cancel', need('dispatches'), async (req, res) => {
   await tx(async (c) => {
     const d = await one<any>('SELECT * FROM dispatches WHERE id=$1 FOR UPDATE', [req.params.id], c);
     if (!d) throw notFound('Dispatch');
-    if (d.status !== 'IN_TRANSIT') throw bad('Only in-transit dispatches can be cancelled');
+    if (!['IN_TRANSIT', 'PENDING_APPROVAL'].includes(d.status)) throw bad('Only DCs that have not been received can be cancelled');
     await c.query(`DELETE FROM stock_ledger WHERE ref_type='DISPATCH' AND ref_id=$1`, [d.id]);
     await c.query(`UPDATE dispatches SET status='CANCELLED' WHERE id=$1`, [d.id]);
     if (d.indent_id) await refreshIndent(c, d.indent_id);

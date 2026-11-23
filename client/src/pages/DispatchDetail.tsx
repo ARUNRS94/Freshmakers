@@ -5,6 +5,8 @@ import { useApi } from '../lib/hooks';
 import { fmtDate, money, qty } from '../lib/format';
 import { Badge, Card, ErrorBox, PageHeader, Spinner, Stat, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
+import { dcPdf } from '../lib/documents';
+import { Icon } from '../components/ui';
 
 export default function DispatchDetail() {
   const { id } = useParams();
@@ -40,14 +42,26 @@ export default function DispatchDetail() {
   return (
     <>
       <PageHeader back="/dispatches" title={<>{d.dispatch_no} <Badge>{d.status}</Badge></>} subtitle={`${d.warehouse_name} → ${d.site_name}`}
-        actions={d.status === 'IN_TRANSIT' && allowed('dispatches', 'edit') && <button className="btn btn-ghost" disabled={busy} onClick={() => confirm('Cancel dispatch and return stock to warehouse?') && run(`/dispatches/${id}/cancel`, {}, 'Dispatch cancelled')}>Cancel dispatch</button>} />
+        actions={<>
+          <button className="btn btn-ghost" onClick={() => dcPdf(d)}><Icon name="download" size={15} /> PDF</button>
+          {d.status === 'PENDING_APPROVAL' && allowed('dc_approve', 'edit') && <>
+            <button className="btn" disabled={busy} onClick={() => run(`/dispatches/${id}/approve`, {}, 'DC approved. Stock has left the warehouse.')}>Approve DC</button>
+            <button className="btn btn-ghost" disabled={busy} onClick={() => { const reason = prompt('Reason for rejecting this DC?'); if (reason) run(`/dispatches/${id}/reject`, { reason }, 'DC rejected'); }}>Reject</button>
+          </>}
+          {['IN_TRANSIT', 'PENDING_APPROVAL'].includes(d.status) && allowed('dispatches', 'edit') && (
+            <button className="btn btn-ghost" disabled={busy} onClick={() => confirm('Cancel this DC?') && run(`/dispatches/${id}/cancel`, {}, 'DC cancelled')}>Cancel DC</button>)}
+        </>} />
       <ErrorBox>{err}</ErrorBox>
+      {d.status === 'PENDING_APPROVAL' && <div className="alert-box info">Waiting for the SCM Manager to approve. Stock leaves the warehouse only after approval.</div>}
       <Card>
         <div className="stats">
           <Stat label="Dispatched">{fmtDate(d.dispatch_date)}</Stat>
           <Stat label="Customer">{d.client_name}</Stat>
           <Stat label="Vehicle / driver">{d.vehicle_no ?? '—'} · {d.driver_name ?? '—'}</Stat>
           {d.indent_no && <Stat label="Indent"><Link to={`/indents/${d.indent_id}`}>{d.indent_no}</Link></Stat>}
+          <Stat label="Raised by">{d.created_by_name ?? '—'}</Stat>
+          {d.approved_by_name && <Stat label={d.status === 'CANCELLED' ? 'Rejected by' : 'Approved by'}>{d.approved_by_name}</Stat>}
+          {d.reject_reason && <Stat label="Reason">{d.reject_reason}</Stat>}
           {d.received_date && <Stat label="Received">{fmtDate(d.received_date)} · {d.received_by_name}</Stat>}
         </div>
       </Card>

@@ -65,9 +65,7 @@ export function SliceBar({ values: v, set, show, extra }: Props) {
         {has('category') && (
           <select className="input" value={v.category ?? ''} aria-label="Goods type" onChange={(e) => set({ category: e.target.value, item_id: undefined })}>
             <option value="">All goods</option>
-            <option value="SUPPLY">Supply goods</option>
-            <option value="MRP">MRP goods</option>
-            <option value="STORE">Store purchase</option>
+            {lk?.goods_types.map((g) => <option key={g.code} value={g.code}>{g.name}</option>)}
           </select>
         )}
         {has('item') && (

@@ -43,6 +43,7 @@ export default function Employees() {
 
 export function EmployeeMaster() {
   const { allowed } = useAuth();
+  const lk = useLookups();
   const toast = useToast();
   const [creds, setCreds] = useState<Credentials | null>(null);
   const [version, setVersion] = useState(0);
@@ -65,16 +66,19 @@ export function EmployeeMaster() {
         { key: 'name', label: 'Employee', primary: true, render: (r) => <span>{r.name} <span className="muted small">{r.code}</span></span> },
         { key: 'designation', label: 'Designation' }, { key: 'phone', label: 'Phone' },
         { key: 'current_site_name', label: 'Deployed at', render: (r) => r.current_site_name ? <span>{r.current_site_name} <span className="muted small">{r.current_shift}</span></span> : <span className="text-warn">Not deployed</span> },
-        { key: 'daily_wage', label: 'Daily wage', align: 'right', hideMobile: true, render: (r) => (r.daily_wage ? money(r.daily_wage) : '—') },
+        { key: 'reports_to_name', label: 'Reports to', hideMobile: true },
+        { key: 'monthly_salary', label: 'Monthly salary', align: 'right', hideMobile: true, render: (r) => (r.monthly_salary ? money(r.monthly_salary) : '—') },
+        { key: 'room_rent', label: 'Room rent', align: 'right', hideMobile: true, render: (r) => (r.room_rent ? money(r.room_rent) : '—') },
         { key: 'login_name', label: 'Login', value: (r) => r.login_name ?? '', render: (r) => r.login_name
           ? <span>{r.login_name} {r.login_active === false ? <Badge tone="gray">Disabled</Badge> : r.login_pending ? <span className="muted small">· first sign-in pending</span> : null}</span>
           : canCreateLogin && r.active ? <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); createLogin(r); }}>Create login</button> : <span className="muted">—</span> },
       ]}
       fields={[
         { key: 'code', label: 'Employee code', required: true }, { key: 'name', label: 'Name', required: true },
-        { key: 'designation', label: 'Designation', type: 'select', defaultValue: 'Barista', options: ['Barista', 'Senior Barista', 'Barista (Reliever)', 'Site Manager', 'Supervisor', 'Ops Head', 'Helper'].map((d) => ({ value: d, label: d })) },
+        { key: 'designation', label: 'Designation', type: 'select', defaultValue: 'Barista', options: ['Barista', 'Senior Barista', 'Barista (Reliever)', 'Site Manager', 'Supervisor', 'Ops Head', 'SCM Manager', 'Warehouse Executive', 'Helper'].map((d) => ({ value: d, label: d })) },
         { key: 'phone', label: 'Phone' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'joining_date', label: 'Joining date', type: 'date' },
-        { key: 'daily_wage', label: 'Daily wage (₹)', type: 'number' }, { key: 'active', label: 'Active', type: 'checkbox', hint: 'Making an employee inactive also blocks their login' },
+        { key: 'monthly_salary', label: 'Monthly salary (₹)', type: 'number' }, { key: 'room_rent', label: 'Room rent allowance (₹/month)', type: 'number', defaultValue: 0 },
+        { key: 'reports_to', label: 'Reports to', type: 'select', options: (lk?.employees ?? []).map((e) => ({ value: e.id, label: `${e.name} (${e.code}) · ${e.designation}` })), hint: 'Their supervisor, who enters their attendance' }, { key: 'active', label: 'Active', type: 'checkbox', hint: 'Making an employee inactive also blocks their login' },
       ]} />
     <CredentialsModal creds={creds} onClose={() => setCreds(null)} />
     </>

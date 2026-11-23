@@ -9,7 +9,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { ChangePasswordForm } from '../pages/ChangePassword';
 
 interface NavItem { to: string; label: string; icon: string; module?: string; level?: Level; any?: string[]; needsEmployee?: boolean }
-const MASTER_MODULES = ['regions', 'customers', 'sites', 'warehouses', 'items', 'vendors', 'vendor_rates', 'customer_rates', 'employees'];
+const MASTER_MODULES = ['regions', 'customers', 'sites', 'warehouses', 'items', 'vendors', 'vendor_rates', 'customer_rates', 'employees', 'payment_terms'];
 
 /** The daily data-entry tasks, linked from the top bar, the phone tabs and the dashboard */
 export const QUICK: NavItem[] = [
@@ -33,12 +33,17 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { to: '/transfers', label: 'Transfers', icon: 'swap', module: 'transfers' },
   ] },
   { group: 'Supply chain', items: [
-    { to: '/dispatches', label: 'Dispatches', icon: 'truck', module: 'dispatches' },
+    { to: '/dispatches', label: 'Delivery challans (DC)', icon: 'truck', module: 'dispatches' },
     { to: '/purchase-orders', label: 'Purchase orders', icon: 'cart', module: 'purchase_orders' },
   ] },
-  { group: 'Finance', items: [
+  { group: 'Sales', items: [
+    { to: '/sales/invoices', label: 'Sales invoices', icon: 'file', module: 'receivables' },
+    { to: '/sales/payments', label: 'Customer payments', icon: 'rupee', module: 'receipts' },
+    { to: '/sales/ageing', label: 'Receivables ageing', icon: 'calendar', module: 'receipts' },
+    { to: '/masters/customers', label: 'Customers', icon: 'building', module: 'customers' },
+  ] },
+  { group: 'Purchases', items: [
     { to: '/finance/payables', label: 'Vendor payables', icon: 'rupee', module: 'payables' },
-    { to: '/finance/receivables', label: 'Customer receivables', icon: 'file', module: 'receivables' },
   ] },
   { group: 'People', items: [
     { to: '/my-attendance', label: 'My attendance', icon: 'check', module: 'my_attendance', level: 'edit', needsEmployee: true },
@@ -55,9 +60,13 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { to: '/masters/sites', label: 'Site master', icon: 'store', module: 'sites' },
     { to: '/masters/warehouses', label: 'Warehouse master', icon: 'warehouse', module: 'warehouses' },
     { to: '/masters/items', label: 'Item master', icon: 'tag', module: 'items' },
+    { to: '/masters/item-categories', label: 'Item category master', icon: 'layers', module: 'items' },
+    { to: '/masters/goods-types', label: 'Goods type master', icon: 'tag', module: 'items' },
+    { to: '/masters/units', label: 'Unit master', icon: 'list', module: 'items' },
     { to: '/masters/vendors', label: 'Vendor master', icon: 'bag', module: 'vendors' },
     { to: '/masters/vendor-rates', label: 'Vendor rate master', icon: 'rupee', module: 'vendor_rates' },
     { to: '/masters/customer-rates', label: 'Customer rate master', icon: 'rupee', module: 'customer_rates' },
+    { to: '/masters/payment-terms', label: 'Payment term master', icon: 'calendar', module: 'payment_terms' },
     { to: '/masters/site-levels', label: 'Site reorder levels', icon: 'target', module: 'site_levels' },
     { to: '/masters/employees', label: 'Employee master', icon: 'users', module: 'employees' },
     { to: '/masters/users', label: 'Users, roles & access', icon: 'settings', module: 'users' },
@@ -111,9 +120,9 @@ export function Layout() {
     <div className="shell">
       <aside className={`sidebar ${open ? 'open' : ''}`} aria-label="Main navigation">
         <div className="brand">
-          <img src="/favicon.svg" alt="" width={32} height={32} />
+          <img src="/favicon-64.png" alt="Fresh Maker" width={36} height={36} />
           <div>
-            <strong>Freshmakers</strong>
+            <strong>Fresh Maker</strong>
             <span>Inventory & Ops</span>
           </div>
           <button className="icon-btn only-mobile" onClick={() => setOpen(false)} aria-label="Close menu"><Icon name="x" /></button>
@@ -153,7 +162,7 @@ export function Layout() {
       <div className="main">
         <header className="topbar">
           <button className="icon-btn only-mobile" onClick={() => setOpen(true)} aria-label="Open menu"><Icon name="menu" /></button>
-          <div className="topbar-brand only-mobile"><img src="/favicon.svg" alt="" width={24} height={24} /> Freshmakers</div>
+          <div className="topbar-brand only-mobile"><img src="/favicon-64.png" alt="" width={26} height={26} /> Fresh Maker</div>
           <div className="grow" />
           <div className="quick-actions">
             {QUICK.filter(visible).map((i) => <Link key={i.to} to={i.to} className="btn btn-sm"><Icon name={i.icon} size={15} /> {i.label}</Link>)}

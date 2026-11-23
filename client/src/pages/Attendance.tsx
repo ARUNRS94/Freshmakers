@@ -11,12 +11,15 @@ import { useAuth } from '../lib/auth';
 const STATUSES = ['P', 'A', 'HD', 'L', 'WO', 'OT'];
 
 export default function Attendance() {
-  const [f, set] = useQueryState({ tab: 'mark' });
+  const { user, allowed } = useAuth();
+  // a supervisor starts on their own team: the people who report to them
+  const hasTeam = !!user?.employee_id && allowed('attendance', 'edit');
+  const [f, set] = useQueryState({ tab: hasTeam ? 'team' : 'mark' });
   return (
     <>
       <PageHeader title="Attendance" subtitle="Enter daily attendance for the staff deployed at each site" />
-      <Tabs value={f.tab} onChange={(t) => set({ tab: t })} tabs={[{ value: 'mark', label: 'Enter attendance' }, { value: 'summary', label: 'Monthly summary' }]} />
-      {f.tab === 'summary' ? <Summary f={f} set={set} /> : <Mark f={f} set={set} />}
+      <Tabs value={f.tab} onChange={(t) => set({ tab: t })} tabs={[...(hasTeam ? [{ value: 'team', label: 'My team' }] : []), { value: 'mark', label: 'By site' }, { value: 'summary', label: 'Monthly summary' }]} />
+      {f.tab === 'summary' ? <Summary f={f} set={set} /> : f.tab === 'team' && hasTeam ? <TeamMark f={f} set={set} /> : <Mark f={f} set={set} />}
     </>
   );
 }
@@ -120,6 +123,88 @@ function Mark({ f, set }: P) {
   );
 }
 
+const payFor = (r: any) => (r.monthly_salary ? (r.monthly_salary / (r.days_in_month || 30)) * r.payable_days : 0) + Number(r.room_rent ?? 0);
+
+/** A supervisor marks attendance for the people who report to them, wherever they are deployed */
+function TeamMark({ f, set }: P) {
+  const toast = useToast();
+  const date = f.date ?? today();
+  const yesterday = addDays(today(), -1);
+  const { data, loading, error, reload } = useApi<any[]>(`/attendance/team${qs({ date })}`);
+  const [vals, setVals] = useState<Record<number, Value>>({});
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    if (data) setVals(Object.fromEntries(data.map((e) => [e.employee_id, fromRow(e)])));
+  }, [data]);
+
+  const team = data ?? [];
+  const marked = team.filter((e) => vals[e.employee_id]?.s).length;
+  const dirty = team.some((e) => JSON.stringify(vals[e.employee_id]) !== JSON.stringify(fromRow(e)));
+  useUnsavedWarning(dirty);
+  const update = (id: number, change: Partial<Value>) => setVals((all) => ({ ...all, [id]: { ...(all[id] ?? { s: '', i: '', o: '' }), ...change } }));
+
+  const save = async () => {
+    setBusy(true);
+    setErr('');
+    try {
+      await api('/attendance/team', { body: { date, lines: Object.entries(vals).filter(([, v]) => v.s).map(([id, v]) => ({ employee_id: Number(id), status: v.s, check_in: v.i, check_out: v.o })) } });
+      toast('Team attendance saved');
+      reload();
+    } catch (e: any) {
+      setErr(e.message);
+      toast(e.message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Card>
+        <div className="stack" style={{ gap: '.75rem' }}>
+          <div className="entry-head">
+            <Seg label="Day" value={date} onChange={(d) => set({ date: d })} options={[{ value: yesterday, label: 'Yesterday' }, { value: today(), label: 'Today' }]} />
+            <input type="date" className="input" max={today()} value={date} onChange={(e) => set({ date: e.target.value })} aria-label="Date" />
+            {team.length > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setVals((all) => Object.fromEntries(team.map((e) => [e.employee_id, { ...(all[e.employee_id] ?? { i: '', o: '' }), s: all[e.employee_id]?.s || 'P' }])))}>Mark the rest present</button>}
+          </div>
+          <ErrorBox>{error || err}</ErrorBox>
+          {loading && !data ? <Spinner /> : !team.length ? <div className="empty">Nobody reports to you yet. An admin sets "Reports to" on each employee.</div> : (
+            <div className="sheet">
+              {team.map((e) => {
+                const v = vals[e.employee_id] ?? { s: '', i: '', o: '' };
+                return (
+                  <div key={e.employee_id} className={`sheet-row ${v.s ? 'picked' : ''}`}>
+                    <div className="sheet-item">
+                      <strong>{e.name}</strong>
+                      <div className="sheet-info">{e.code} · {e.designation} · {e.site_name ?? 'not deployed'}{e.shift ? ` · ${e.shift}` : ''}</div>
+                    </div>
+                    <div className="seg seg-lg" role="radiogroup" aria-label={`Status for ${e.name}`}>
+                      {STATUSES.map((s) => <button key={s} type="button" role="radio" aria-checked={v.s === s} title={ATT_LABEL[s]} className={v.s === s ? 'active' : ''} onClick={() => update(e.employee_id, { s: v.s === s ? '' : s })}>{s}</button>)}
+                    </div>
+                    <div className="att-times">
+                      <input className="input" type="time" value={v.i} aria-label={`${e.name} check in`} onChange={(ev) => update(e.employee_id, { i: ev.target.value })} />
+                      <input className="input" type="time" value={v.o} aria-label={`${e.name} check out`} onChange={(ev) => update(e.employee_id, { o: ev.target.value })} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <p className="muted small">{Object.entries(ATT_LABEL).map(([k, l]) => `${k} = ${l}`).join(' · ')}</p>
+        </div>
+      </Card>
+      {team.length > 0 && (
+        <div className="action-bar">
+          <span className="muted small grow">{marked} of {team.length} marked for {fmtDate(date)}{dirty ? ' · Not saved yet' : ''}</span>
+          <button className="btn" disabled={busy || loading || !dirty} onClick={save}>{busy ? 'Saving…' : 'Save team attendance'}</button>
+        </div>
+      )}
+    </>
+  );
+}
+
 function Summary({ f, set }: P) {
   const month = f.month ?? today().slice(0, 7);
   const { data, loading } = useApi<any[]>(`/attendance/summary${qs({ month, region_id: f.region_id, client_id: f.client_id, site_id: f.site_id })}`);
@@ -133,7 +218,10 @@ function Summary({ f, set }: P) {
           { key: 'site_name', label: 'Site' },
           n('present', 'Present'), n('half_day', 'Half day'), n('overtime', 'OT'), n('absent', 'Absent'), n('leave', 'Leave'), n('week_off', 'Week off'),
           n('payable_days', 'Payable days'),
-          { key: 'wages', label: 'Est. wages', align: 'right', sum: true, value: (r) => (r.daily_wage ? r.payable_days * r.daily_wage : 0), render: (r) => money(r.wages ?? (r.daily_wage ? r.payable_days * r.daily_wage : 0)) },
+          { key: 'monthly_salary', label: 'Salary', align: 'right', hideMobile: true, render: (r) => (r.monthly_salary ? money(r.monthly_salary) : '—') },
+          { key: 'room_rent', label: 'Room rent', align: 'right', hideMobile: true, sum: true, render: (r) => money(r.room_rent ?? 0) },
+          // salary for the days worked plus the full room rent allowance
+          { key: 'wages', label: 'Est. pay', align: 'right', sum: true, value: (r) => payFor(r), render: (r) => money(r.wages ?? payFor(r)) },
         ]} />
       </Card>
     </>

@@ -7,6 +7,8 @@ import { Badge, Card, ErrorBox, PageHeader, Spinner, Stat, useToast } from '../c
 import { Field, Input, Modal } from '../components/Form';
 import { DataTable } from '../components/DataTable';
 import { useAuth } from '../lib/auth';
+import { grnPdf, poPdf } from '../lib/documents';
+import { Icon } from '../components/ui';
 
 export default function PODetail() {
   const { id } = useParams();
@@ -55,6 +57,7 @@ export default function PODetail() {
     <>
       <PageHeader back="/purchase-orders" title={<>{d.po_no} <Badge>{d.status}</Badge></>} subtitle={`${d.vendor_name} → ${d.deliver_to}`}
         actions={<>
+          <button className="btn btn-ghost" onClick={() => poPdf(d)}><Icon name="download" size={15} /> PDF</button>
           {user?.role === 'VENDOR' && !d.vendor_ack && open && <button className="btn" disabled={busy} onClick={() => run(() => api(`/purchase-orders/${id}/ack`, { body: {} }), 'Acknowledged')}>Acknowledge PO</button>}
           {open && allowed('grn', 'edit') && <button className="btn" onClick={openGrn}>Receive goods (GRN)</button>}
           {d.status === 'OPEN' && allowed('purchase_orders', 'edit') && <button className="btn btn-ghost" disabled={busy} onClick={() => confirm('Cancel this PO?') && run(() => api(`/purchase-orders/${id}/cancel`, { body: {} }), 'PO cancelled')}>Cancel</button>}
@@ -88,6 +91,7 @@ export default function PODetail() {
           { key: 'vendor_invoice_no', label: 'Vendor invoice' },
           { key: 'lines', label: 'Items', render: (g) => (g.lines ?? []).map((l: any) => `${l.item_name}: ${l.qty_received}${l.qty_rejected ? ` (+${l.qty_rejected} rejected)` : ''}`).join(', ') },
           { key: 'created_by_name', label: 'By' },
+          { key: 'pdf', label: '', value: () => '', render: (g) => <button className="btn btn-ghost btn-sm" onClick={() => api(`/grns/${g.id}`).then(grnPdf)}>PDF</button> },
         ]} />
       </Card>
 

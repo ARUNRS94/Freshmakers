@@ -32,6 +32,7 @@ const Masters = lazy(() => import('./pages/Masters'));
 const MastersHub = lazy(() => import('./pages/MastersHub'));
 const Users = lazy(() => import('./pages/Users'));
 const MyAttendance = lazy(() => import('./pages/MyAttendance'));
+const SiteGrnForm = lazy(() => import('./pages/SiteGrnForm'));
 const AuditLog = lazy(() => import('./pages/AuditLog'));
 
 export default function App() {
@@ -51,6 +52,7 @@ export default function App() {
         <Route path="indents/new" element={<IndentForm />} />
         <Route path="indents/:id/edit" element={<IndentForm />} />
         <Route path="indents/:id" element={<IndentDetail />} />
+        <Route path="indents/:id/receive" element={<SiteGrnForm />} />
         <Route path="planner" element={<Planner />} />
         <Route path="purchase-orders" element={<PurchaseOrders />} />
         <Route path="purchase-orders/new" element={<POForm />} />
@@ -63,7 +65,8 @@ export default function App() {
         <Route path="stock-counts" element={<StockCounts />} />
         <Route path="transfers" element={<Transfers />} />
         <Route path="finance/payables" element={<Payables />} />
-        <Route path="finance/receivables" element={<Receivables />} />
+        <Route path="finance/receivables" element={<Navigate to="/sales/invoices" replace />} />
+        <Route path="sales/:tab" element={<Receivables />} />
         <Route path="attendance" element={<Attendance />} />
         <Route path="my-attendance" element={<MyAttendance />} />
         <Route path="audit" element={<AuditLog />} />

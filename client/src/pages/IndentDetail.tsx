@@ -6,6 +6,7 @@ import { fmtDate, fmtDateTime, qty, ROLE_LABEL } from '../lib/format';
 import { Badge, Card, ErrorBox, PageHeader, Spinner, Stat, useToast } from '../components/ui';
 import { Modal } from '../components/Form';
 import { useAuth } from '../lib/auth';
+import { siteGrnPdf } from '../lib/documents';
 
 export default function IndentDetail() {
   const { id } = useParams();
@@ -45,12 +46,13 @@ export default function IndentDetail() {
 
   return (
     <>
-      <PageHeader back="/indents" title={<>{d.indent_no} <Badge>{d.status}</Badge></>} subtitle={`${d.site_name} · ${d.client_name}`}
+      <PageHeader back="/indents" title={<>{d.indent_no} <Badge>{d.status}</Badge> <Badge tone={d.route === 'DIRECT' ? 'teal' : 'blue'}>{d.route === 'DIRECT' ? 'Direct from vendor' : 'Via warehouse'}</Badge></>} subtitle={`${d.site_name} · ${d.client_name}`}
         actions={<>
           {d.status === 'DRAFT' && <Link className="btn btn-ghost" to={`/indents/${id}/edit`}>Edit</Link>}
           {d.status === 'DRAFT' && <button className="btn" disabled={busy} onClick={() => act('submit')}>Submit</button>}
+          {d.permissions.canReceive && <button className="btn" onClick={() => nav(`/indents/${id}/receive`)}>Record site GRN</button>}
           {d.permissions.canFulfil && <>
-            <button className="btn" onClick={() => nav(`/dispatches/new?indent_id=${id}`)}>Dispatch from warehouse</button>
+            <button className="btn" onClick={() => nav(`/dispatches/new?indent_id=${id}`)}>Create DC</button>
             <button className="btn btn-ghost" onClick={() => nav(`/local-purchases/new?indent_id=${id}&site_id=${d.site_id}`)}>Local purchase</button>
             <button className="btn btn-ghost" onClick={() => nav(`/purchase-orders/new?indent_id=${id}&site_id=${d.site_id}`)}>Direct PO to site</button>
           </>}
@@ -150,6 +152,25 @@ export default function IndentDetail() {
         </Card>
       </div>
 
+      {d.site_receipts?.length > 0 && (
+        <Card title="Site GRNs (direct from vendor)" pad={false}>
+          <div className="dt-scroll">
+            <table className="table">
+              <thead><tr><th>GRN</th><th>Date</th><th>Vendor</th><th /></tr></thead>
+              <tbody>
+                {d.site_receipts.map((r: any) => (
+                  <tr key={r.id}>
+                    <td className="td-primary" data-label="GRN">{r.receipt_no}</td>
+                    <td data-label="Date">{fmtDate(r.receipt_date)}</td>
+                    <td data-label="Vendor">{r.vendor_name}</td>
+                    <td><button className="btn btn-ghost btn-sm" onClick={() => api(`/site-receipts/${r.id}`).then(siteGrnPdf)}>PDF</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
       <Modal open={!!dialog} onClose={() => setDialog(null)} title={{ reject: 'Reject indent', 'send-back': 'Send back for changes', cancel: 'Cancel indent', close: 'Close indent' }[dialog ?? 'reject']}
         footer={<>
           <button className="btn btn-ghost" onClick={() => setDialog(null)}>Back</button>
