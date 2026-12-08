@@ -38,8 +38,8 @@ export const addDays = (s: string, n: number) => {
   return isoDate(d);
 };
 
-/** How a site is shown in lists: code - location - name. A site with no city says so, rather than looking as if the name were missing. */
-export const siteLabel = (s: { code?: string | null; city?: string | null; name: string }) => [s.code, s.city || 'no location', s.name].filter(Boolean).join(' - ');
+/** How a site is shown in lists: code - site name - customer */
+export const siteLabel = (s: { code?: string | null; name: string; client_name?: string | null }) => [s.code, s.name, s.client_name].filter(Boolean).join(' - ');
 
 /** Employee designations, most senior first; also the levels of the hierarchy map */
 export const DESIGNATIONS = ['Ops Head', 'SCM Manager', 'Supervisor', 'Site Manager', 'Warehouse Executive', 'Senior Barista', 'Barista', 'Barista (Reliever)', 'Helper'];
