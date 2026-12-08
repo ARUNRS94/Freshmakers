@@ -5,7 +5,7 @@
 CREATE TABLE IF NOT EXISTS hierarchy_nodes (
   id SERIAL PRIMARY KEY,
   name TEXT NOT NULL,
-  level TEXT NOT NULL DEFAULT 'Area',
+  level TEXT NOT NULL DEFAULT 'Supervisor',
   parent_id INT REFERENCES hierarchy_nodes(id),
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

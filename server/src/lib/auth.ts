@@ -58,7 +58,8 @@ export async function loadUser(id: number): Promise<AuthUser | undefined> {
        UNION SELECT d.site_id FROM deployments d WHERE d.employee_id=$2 AND d.from_date<=CURRENT_DATE AND (d.to_date IS NULL OR d.to_date>=CURRENT_DATE)
        UNION SELECT hs.site_id FROM hierarchy_node_sites hs WHERE hs.node_id IN (
          WITH RECURSIVE below AS (
-           SELECT n.id FROM hierarchy_nodes n JOIN hierarchy_node_users hu ON hu.node_id=n.id WHERE hu.user_id=$1 AND n.active
+           SELECT n.id FROM hierarchy_nodes n WHERE n.active AND (n.id IN (SELECT node_id FROM hierarchy_node_users WHERE user_id=$1)
+             OR n.id IN (SELECT he.node_id FROM hierarchy_node_employees he JOIN users u ON u.employee_id=he.employee_id WHERE u.id=$1))
            UNION SELECT c.id FROM hierarchy_nodes c JOIN below b ON c.parent_id=b.id)
          SELECT id FROM below)`,
       [id, u.employee_id])).map((r) => r.site_id);
@@ -67,7 +68,8 @@ export async function loadUser(id: number): Promise<AuthUser | undefined> {
     siteIds = (await q<{ id: number }>(`SELECT id FROM sites WHERE region_id=$2
        UNION SELECT hs.site_id AS id FROM hierarchy_node_sites hs WHERE hs.node_id IN (
          WITH RECURSIVE below AS (
-           SELECT n.id FROM hierarchy_nodes n JOIN hierarchy_node_users hu ON hu.node_id=n.id WHERE hu.user_id=$1 AND n.active
+           SELECT n.id FROM hierarchy_nodes n WHERE n.active AND (n.id IN (SELECT node_id FROM hierarchy_node_users WHERE user_id=$1)
+             OR n.id IN (SELECT he.node_id FROM hierarchy_node_employees he JOIN users u ON u.employee_id=he.employee_id WHERE u.id=$1))
            UNION SELECT c.id FROM hierarchy_nodes c JOIN below b ON c.parent_id=b.id)
          SELECT id FROM below)`, [id, u.region_id])).map((r) => r.id);
   } else if (u.scope === 'VENDOR') {

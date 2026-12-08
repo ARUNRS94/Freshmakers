@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useLookups, useQueryState, useApi } from '../lib/hooks';
 import { CredentialsModal, type Credentials } from '../components/Credentials';
 import { api } from '../lib/api';
-import { fmtDate, money, siteLabel } from '../lib/format';
+import { DESIGNATIONS, fmtDate, money, siteLabel } from '../lib/format';
 import { Badge, Card, PageHeader, Tabs, useToast } from '../components/ui';
 import { MasterPage } from '../components/MasterPage';
 import { DataTable } from '../components/DataTable';
@@ -77,7 +77,7 @@ export function EmployeeMaster() {
       ]}
       fields={[
         { key: 'code', label: 'Employee code', required: true }, { key: 'name', label: 'Name', required: true },
-        { key: 'designation', label: 'Designation', type: 'select', defaultValue: 'Barista', options: ['Barista', 'Senior Barista', 'Barista (Reliever)', 'Site Manager', 'Supervisor', 'Ops Head', 'SCM Manager', 'Warehouse Executive', 'Helper'].map((d) => ({ value: d, label: d })) },
+        { key: 'designation', label: 'Designation', type: 'select', defaultValue: 'Barista', options: DESIGNATIONS.map((d) => ({ value: d, label: d })) },
         { key: 'phone', label: 'Phone' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'joining_date', label: 'Joining date', type: 'date' },
         { key: 'monthly_salary', label: 'Monthly salary (₹)', type: 'number' }, { key: 'room_rent', label: 'Room rent allowance (₹/month)', type: 'number', defaultValue: 0 },
         { key: 'reports_to', label: 'Reports to', type: 'select', options: (lk?.employees ?? []).map((e) => ({ value: e.id, label: `${e.name} (${e.code}) · ${e.designation}` })), hint: 'Their supervisor, who enters their attendance' }, { key: 'active', label: 'Active', type: 'checkbox', hint: 'Making an employee inactive also blocks their login' },

@@ -8,23 +8,28 @@ const r = Router();
 
 /** The whole map: positions with their own sites and users, plus the sites and users that can be assigned */
 r.get('/hierarchy', async (_req, res) => {
-  const [nodes, nodeSites, nodeUsers, sites, users] = await Promise.all([
+  const [nodes, nodeSites, nodeUsers, nodeEmployees, sites, users, employees] = await Promise.all([
     q('SELECT id, name, level, parent_id, active FROM hierarchy_nodes ORDER BY name'),
     q<{ node_id: number; site_id: number }>('SELECT node_id, site_id FROM hierarchy_node_sites'),
     q<{ node_id: number; user_id: number }>('SELECT node_id, user_id FROM hierarchy_node_users'),
+    q<{ node_id: number; employee_id: number }>('SELECT node_id, employee_id FROM hierarchy_node_employees'),
     q(`SELECT s.id, s.code, s.name, s.city, s.active, c.name client_name FROM sites s JOIN clients c ON c.id=s.client_id ORDER BY s.code`),
     q(`SELECT u.id, COALESCE(e.name, u.name) name, u.username, u.email, u.active, ro.name role_name
        FROM users u JOIN roles ro ON ro.code=u.role LEFT JOIN employees e ON e.id=u.employee_id ORDER BY 2`),
+    q('SELECT id, code, name, designation, active FROM employees ORDER BY name'),
   ]);
   res.json({
     nodes: nodes.map((n: any) => ({
       ...n,
       site_ids: nodeSites.filter((x) => x.node_id === n.id).map((x) => x.site_id),
       user_ids: nodeUsers.filter((x) => x.node_id === n.id).map((x) => x.user_id),
+      employee_ids: nodeEmployees.filter((x) => x.node_id === n.id).map((x) => x.employee_id),
     })),
     sites,
     users,
-    levels: [...new Set(nodes.map((n: any) => n.level))],
+    employees,
+    // designations in use, so a custom one typed on an employee still appears as a level
+    levels: [...new Set([...nodes.map((n: any) => n.level), ...employees.map((e: any) => e.designation)])],
   });
 });
 
@@ -49,6 +54,11 @@ async function saveMembers(c: PoolClient, nodeId: number, body: any) {
     await c.query('DELETE FROM hierarchy_node_sites WHERE node_id=$1 AND NOT (site_id = ANY($2))', [nodeId, siteIds]);
     for (const s of siteIds) await c.query('INSERT INTO hierarchy_node_sites(node_id, site_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [nodeId, s]);
   }
+  if (Array.isArray(body.employee_ids)) {
+    const employeeIds = body.employee_ids.map(Number).filter(Boolean);
+    await c.query('DELETE FROM hierarchy_node_employees WHERE node_id=$1 AND NOT (employee_id = ANY($2))', [nodeId, employeeIds]);
+    for (const e of employeeIds) await c.query('INSERT INTO hierarchy_node_employees(node_id, employee_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [nodeId, e]);
+  }
   if (Array.isArray(body.user_ids)) {
     const userIds = body.user_ids.map(Number).filter(Boolean);
     await c.query('DELETE FROM hierarchy_node_users WHERE node_id=$1 AND NOT (user_id = ANY($2))', [nodeId, userIds]);
@@ -59,7 +69,7 @@ async function saveMembers(c: PoolClient, nodeId: number, body: any) {
 r.post('/hierarchy/nodes', need('hierarchy'), async (req, res) => {
   const name = str(req.body.name);
   if (!name) throw bad('Name is required');
-  const level = str(req.body.level) ?? 'Area';
+  const level = str(req.body.level) ?? 'Supervisor';
   const parentId = num(req.body.parent_id) ?? null;
   const id = await tx(async (c) => {
     await checkParent(c, null, parentId);
