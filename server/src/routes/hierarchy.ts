@@ -18,6 +18,7 @@ r.get('/hierarchy', async (_req, res) => {
        FROM users u JOIN roles ro ON ro.code=u.role LEFT JOIN employees e ON e.id=u.employee_id ORDER BY 2`),
     q('SELECT id, code, name, designation, active FROM employees ORDER BY name'),
   ]);
+  const setting = await one<{ value: Record<string, string | null> }>("SELECT value FROM app_settings WHERE key='designation_hierarchy'");
   res.json({
     nodes: nodes.map((n: any) => ({
       ...n,
@@ -30,7 +31,32 @@ r.get('/hierarchy', async (_req, res) => {
     employees,
     // designations in use, so a custom one typed on an employee still appears as a level
     levels: [...new Set([...nodes.map((n: any) => n.level), ...employees.map((e: any) => e.designation)])],
+    // who each designation reports to; null until someone saves it (the screen then uses its defaults)
+    designation_parents: setting?.value ?? null,
   });
+});
+
+/** Saves who each designation reports to, refusing loops such as A under B under A */
+r.put('/hierarchy/designations', need('hierarchy'), async (req, res) => {
+  const raw = req.body?.parents;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw bad('parents is required');
+  const parents: Record<string, string | null> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const name = String(k).trim();
+    if (!name || name.length > 60) throw bad('Invalid designation');
+    const parent = v == null || v === '' ? null : String(v).trim();
+    if (parent === name) throw bad(`${name} cannot report to itself`);
+    parents[name] = parent;
+  }
+  for (const start of Object.keys(parents)) {
+    const seen = new Set([start]);
+    for (let p = parents[start]; p; p = parents[p] ?? null) {
+      if (seen.has(p)) throw bad(`Reporting loop: ${[...seen].join(' > ')} > ${p}`);
+      seen.add(p);
+    }
+  }
+  await q("INSERT INTO app_settings(key,value) VALUES ('designation_hierarchy',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value", [JSON.stringify(parents)]);
+  res.json({ ok: true });
 });
 
 /** Refuses a parent that is the node itself or sits below it, which would make a loop */

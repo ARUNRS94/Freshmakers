@@ -43,6 +43,18 @@ export const siteLabel = (s: { code?: string | null; name: string; client_name?:
 
 /** Employee designations, most senior first; also the levels of the hierarchy map */
 export const DESIGNATIONS = ['Ops Head', 'SCM Manager', 'Supervisor', 'Site Manager', 'Warehouse Executive', 'Senior Barista', 'Barista', 'Barista (Reliever)', 'Helper'];
+/** Default reporting line between designations (null = top level); changeable on the Hierarchy map */
+export const DESIGNATION_PARENTS: Record<string, string | null> = {
+  'Ops Head': null,
+  'SCM Manager': null,
+  Supervisor: 'Ops Head',
+  'Site Manager': 'Supervisor',
+  'Warehouse Executive': 'SCM Manager',
+  'Senior Barista': 'Site Manager',
+  Barista: 'Site Manager',
+  'Barista (Reliever)': 'Supervisor',
+  Helper: 'Site Manager',
+};
 
 export const ROLE_LABEL: Record<string, string> = {
   ADMIN: 'Admin', BARISTA: 'Barista', MANAGER: 'Site Manager', SUPERVISOR: 'Supervisor', OPS_HEAD: 'Ops Head',
