@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { siteLabel } from '../lib/format';
 import { useLookups } from '../lib/hooks';
 import { addDays, isoDate, today } from '../lib/format';
 import { Icon } from './ui';
@@ -53,7 +54,7 @@ export function SliceBar({ values: v, set, show, extra }: Props) {
         {has('site') && (
           <select className="input" value={v.site_id ?? ''} aria-label="Site" onChange={(e) => set({ site_id: e.target.value })}>
             <option value="">All sites ({sites.length})</option>
-            {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {sites.map((s) => <option key={s.id} value={s.id}>{siteLabel(s)}</option>)}
           </select>
         )}
         {has('warehouse') && (

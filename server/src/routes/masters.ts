@@ -120,15 +120,46 @@ r.use('/client-rates', crudRouter({
 r.use('/employees', crudRouter({
   table: 'employees', columns: ['code', 'name', 'designation', 'phone', 'email', 'joining_date', 'monthly_salary', 'room_rent', 'reports_to', 'active'],
   required: ['code', 'name'],
-  select: `SELECT t.*, d.site_id current_site_id, s.name current_site_name, d.shift current_shift,
+  select: `SELECT t.*, d.site_id current_site_id, d.site_names current_site_name, d.shift current_shift,
                   lu.id login_user_id, COALESCE(lu.username, lu.email) login_name, lu.active login_active, lu.must_change_password login_pending, rt.name reports_to_name
            FROM employees t LEFT JOIN users lu ON lu.employee_id=t.id LEFT JOIN employees rt ON rt.id=t.reports_to
-           LEFT JOIN LATERAL (SELECT * FROM deployments d WHERE d.employee_id=t.id AND d.from_date<=CURRENT_DATE
-             AND (d.to_date IS NULL OR d.to_date>=CURRENT_DATE) ORDER BY d.from_date DESC LIMIT 1) d ON TRUE
-           LEFT JOIN sites s ON s.id=d.site_id`,
-  search: ['t.name', 't.code', 't.phone', 's.name'], filters: { designation: 't.designation' },
+           LEFT JOIN LATERAL (SELECT MIN(d.site_id) site_id, MIN(d.shift) shift, string_agg(s.name, ', ' ORDER BY s.name) site_names
+             FROM deployments d JOIN sites s ON s.id=d.site_id
+             WHERE d.employee_id=t.id AND d.from_date<=CURRENT_DATE AND (d.to_date IS NULL OR d.to_date>=CURRENT_DATE)) d ON TRUE`,
+  search: ['t.name', 't.code', 't.phone', 'd.site_names'], filters: { designation: 't.designation' },
   orderBy: 't.name', module: 'employees',
 }));
+
+/** Deploy one employee to several sites at once (a supervisor covering many sites); one deployment row per site */
+r.post('/deployments', need('deployments'), async (req, res) => {
+  const employeeId = num(req.body.employee_id);
+  const siteIds: number[] = (Array.isArray(req.body.site_ids) ? req.body.site_ids : [req.body.site_id]).map(Number).filter(Boolean);
+  const fromDate = String(req.body.from_date ?? '');
+  if (!employeeId) throw bad('employee is required');
+  if (!siteIds.length) throw bad('Choose at least one site');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) throw bad('from date is required');
+  const toDate = req.body.to_date || null;
+  if (toDate && toDate < fromDate) throw bad('The end date is before the start date');
+  for (const s of siteIds) await deploymentGuard(req, { site_id: s });
+  const out = await tx(async (c) => {
+    const created: number[] = [];
+    const skipped: string[] = [];
+    for (const s of siteIds) {
+      // already deployed there for an overlapping period: leave it as it is
+      const clash = await one<{ name: string }>(
+        `SELECT si.name FROM deployments d JOIN sites si ON si.id=d.site_id WHERE d.employee_id=$1 AND d.site_id=$2
+           AND d.from_date <= COALESCE($4::date, 'infinity'::date) AND COALESCE(d.to_date, 'infinity'::date) >= $3::date`,
+        [employeeId, s, fromDate, toDate], c);
+      if (clash) { skipped.push(clash.name); continue; }
+      const row = await one<{ id: number }>(
+        'INSERT INTO deployments(employee_id, site_id, from_date, to_date, shift, notes) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
+        [employeeId, s, fromDate, toDate, req.body.shift || 'GENERAL', req.body.notes || null], c);
+      created.push(row!.id);
+    }
+    return { created, skipped };
+  });
+  res.status(201).json({ id: out.created[0], ...out });
+});
 
 r.use('/deployments', crudRouter({
   table: 'deployments', columns: ['employee_id', 'site_id', 'from_date', 'to_date', 'shift', 'notes'],
@@ -290,8 +321,8 @@ r.get('/lookups', async (req, res) => {
   const [regions, clients, sites, items, vendors, warehouses, employees] = await Promise.all([
     q('SELECT id,name FROM regions WHERE active ORDER BY name'),
     q('SELECT id,name,code,region_id FROM clients WHERE active ORDER BY name'),
-    q(`SELECT s.id,s.name,s.code,s.client_id,s.region_id,c.name client_name FROM sites s JOIN clients c ON c.id=s.client_id
-       WHERE s.active ${scope === null ? '' : 'AND s.id = ANY($1)'} ORDER BY c.name, s.name`, scope === null ? [] : [scope]),
+    q(`SELECT s.id,s.name,s.code,s.city,s.client_id,s.region_id,c.name client_name FROM sites s JOIN clients c ON c.id=s.client_id
+       WHERE s.active ${scope === null ? '' : 'AND s.id = ANY($1)'} ORDER BY s.code`, scope === null ? [] : [scope]),
     q(`SELECT i.id,i.code,i.name,i.category,i.category_id,COALESCE(ic.route,'WAREHOUSE') route,i.uom,i.min_order_qty,i.reorder_level,i.std_purchase_rate,i.std_sale_rate,i.mrp,i.gst_rate
        FROM items i LEFT JOIN item_categories ic ON ic.id=i.category_id WHERE i.active ORDER BY i.category,i.name`),
     q('SELECT id,code,name,vendor_type,payment_terms_days,lead_time_days FROM vendors WHERE active ORDER BY name'),

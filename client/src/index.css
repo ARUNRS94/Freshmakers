@@ -345,6 +345,20 @@ textarea.input { min-height: 70px; resize: vertical; }
 .audit-changes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.4fr); gap: .35rem .75rem; font-size: .88rem; overflow-wrap: anywhere; }
 .audit-changes > strong { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 
+.multi { display: flex; flex-direction: column; gap: .45rem; min-width: 0; }
+.multi-head { display: flex; gap: .6rem; align-items: center; }
+.multi-list { max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 9px; padding: .25rem; background: var(--surface); }
+.multi-opt { display: flex; gap: .55rem; align-items: center; width: 100%; text-align: left; border: 0; background: none; padding: .4rem .5rem; border-radius: 6px; cursor: pointer; font-size: .88rem; color: var(--text); }
+.multi-opt:hover { background: var(--surface-2); }
+.multi-opt.on { background: var(--primary-50); }
+.multi-box { width: 18px; height: 18px; border: 1.5px solid var(--border); border-radius: 4px; display: grid; place-items: center; font-size: .75rem; font-weight: 700; color: var(--on-primary); flex-shrink: 0; }
+.multi-opt.on .multi-box { background: var(--primary); border-color: var(--primary); }
+.tree { display: flex; flex-direction: column; }
+.tree-row { display: flex; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: none; padding: .6rem .75rem; cursor: pointer; color: var(--text); font-size: .9rem; }
+.tree-row:hover { background: var(--surface-2); }
+.tree-row.on { background: var(--primary-50); box-shadow: inset 3px 0 var(--primary); }
+.tree-row.off { opacity: .6; }
+
 /* ------------------------------------------------------------ tablet */
 @media (max-width: 1100px) {
   .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }

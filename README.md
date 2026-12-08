@@ -93,6 +93,9 @@ Each **item category** has a supply route. An indent that mixes routes is split 
 - **Masters** for goods types, units, item categories (with route) and payment terms. Item names must be unique.
 - **Employees** have a monthly salary, a room rent allowance and a "Reports to" supervisor. A supervisor enters attendance for their team under *Attendance → My team*. Estimated pay = salary × payable days ÷ days in month + room rent.
 - **Sales:** invoices are raised automatically on site GRN of a DC, or created by hand (items or free-text lines). Customer payments, ageing and payment terms are under *Sales*.
+- **Hierarchy map** (*Setup → Hierarchy map*): a configurable tree of positions, e.g. Region › Area › Cluster. Each site belongs to one position and users are mapped to positions. A user sees every site in their positions and all positions below them, on top of any sites assigned on their login. Because sites hang off positions rather than people, they stay visible when an employee leaves or a login is disabled; map the replacement to the same position. An inactive position only stops its own people; its sites still roll up to the positions above.
+- **Deploy employee** takes several sites at once (one deployment per site); a site the person is already deployed at for that period is skipped.
+- Site lists show *site code - location - site name*, sorted by code.
 
 ## Key business rules
 - **Approval chain** (default Ops Head; configurable under *Users, roles & access*): stages at or below the raiser's role are skipped, and direct-from-vendor indents also need the SCM Manager. Approvers can reduce quantities, reject (a reason is required) or send back to draft. Status moves to Partial or Fulfilled automatically.

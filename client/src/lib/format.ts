@@ -38,6 +38,9 @@ export const addDays = (s: string, n: number) => {
   return isoDate(d);
 };
 
+/** How a site is shown in lists: code - location - name */
+export const siteLabel = (s: { code?: string | null; city?: string | null; name: string }) => [s.code, s.city, s.name].filter(Boolean).join(' - ');
+
 export const ROLE_LABEL: Record<string, string> = {
   ADMIN: 'Admin', BARISTA: 'Barista', MANAGER: 'Site Manager', SUPERVISOR: 'Supervisor', OPS_HEAD: 'Ops Head',
   CBO: 'CBO', SCM: 'Supply Chain', VENDOR: 'Vendor', FINANCE: 'Finance',

@@ -51,13 +51,25 @@ export async function loadUser(id: number): Promise<AuthUser | undefined> {
   if (!u || !u.active || u.employee_active === false) return undefined;
   let siteIds: number[] | null = null;
   if (u.scope === 'SITES') {
-    // assigned sites plus wherever their linked employee is deployed today, so a move follows the person
+    // assigned sites, wherever their linked employee is deployed today, and every site below their positions in the hierarchy map.
+    // An inactive position stops only its own people seeing anything; its sites still roll up to the positions above it.
     siteIds = (await q<{ site_id: number }>(
       `SELECT site_id FROM user_sites WHERE user_id=$1
-       UNION SELECT d.site_id FROM deployments d WHERE d.employee_id=$2 AND d.from_date<=CURRENT_DATE AND (d.to_date IS NULL OR d.to_date>=CURRENT_DATE)`,
+       UNION SELECT d.site_id FROM deployments d WHERE d.employee_id=$2 AND d.from_date<=CURRENT_DATE AND (d.to_date IS NULL OR d.to_date>=CURRENT_DATE)
+       UNION SELECT hs.site_id FROM hierarchy_node_sites hs WHERE hs.node_id IN (
+         WITH RECURSIVE below AS (
+           SELECT n.id FROM hierarchy_nodes n JOIN hierarchy_node_users hu ON hu.node_id=n.id WHERE hu.user_id=$1 AND n.active
+           UNION SELECT c.id FROM hierarchy_nodes c JOIN below b ON c.parent_id=b.id)
+         SELECT id FROM below)`,
       [id, u.employee_id])).map((r) => r.site_id);
   } else if (u.scope === 'REGION' && u.region_id) {
-    siteIds = (await q<{ id: number }>('SELECT id FROM sites WHERE region_id=$1', [u.region_id])).map((r) => r.id);
+    // their region, plus anything below their positions in the hierarchy map
+    siteIds = (await q<{ id: number }>(`SELECT id FROM sites WHERE region_id=$2
+       UNION SELECT hs.site_id AS id FROM hierarchy_node_sites hs WHERE hs.node_id IN (
+         WITH RECURSIVE below AS (
+           SELECT n.id FROM hierarchy_nodes n JOIN hierarchy_node_users hu ON hu.node_id=n.id WHERE hu.user_id=$1 AND n.active
+           UNION SELECT c.id FROM hierarchy_nodes c JOIN below b ON c.parent_id=b.id)
+         SELECT id FROM below)`, [id, u.region_id])).map((r) => r.id);
   } else if (u.scope === 'VENDOR') {
     siteIds = [];
   }

@@ -69,6 +69,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { to: '/masters/payment-terms', label: 'Payment term master', icon: 'calendar', module: 'payment_terms' },
     { to: '/masters/site-levels', label: 'Site reorder levels', icon: 'target', module: 'site_levels' },
     { to: '/masters/employees', label: 'Employee master', icon: 'users', module: 'employees' },
+    { to: '/masters/hierarchy', label: 'Hierarchy map', icon: 'tree', module: 'hierarchy' },
     { to: '/masters/users', label: 'Users, roles & access', icon: 'settings', module: 'users' },
     { to: '/audit', label: 'Audit log', icon: 'file', module: 'audit' },
   ] },

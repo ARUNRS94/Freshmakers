@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { siteLabel } from '../lib/format';
 import { api } from '../lib/api';
 import { useApi, useLookups, useQueryState } from '../lib/hooks';
 import { fmtDate, today } from '../lib/format';
@@ -92,13 +93,13 @@ function TransferForm({ onClose, onSaved }: { onClose: () => void; onSaved: () =
         <Field label="From site" required>
           <select className="input" value={from} onChange={(e) => setFrom(e.target.value)}>
             <option value="">Select…</option>
-            {lk?.sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {lk?.sites.map((s) => <option key={s.id} value={s.id}>{siteLabel(s)}</option>)}
           </select>
         </Field>
         <Field label="To" required>
           <select className="input" value={to} onChange={(e) => setTo(e.target.value)}>
             <option value="">Select…</option>
-            <optgroup label="Sites">{lk?.sites.filter((s) => String(s.id) !== from).map((s) => <option key={s.id} value={`s${s.id}`}>{s.name}</option>)}</optgroup>
+            <optgroup label="Sites">{lk?.sites.filter((s) => String(s.id) !== from).map((s) => <option key={s.id} value={`s${s.id}`}>{siteLabel(s)}</option>)}</optgroup>
             <optgroup label="Back to warehouse">{lk?.warehouses.map((w) => <option key={w.id} value={`w${w.id}`}>{w.name}</option>)}</optgroup>
           </select>
         </Field>

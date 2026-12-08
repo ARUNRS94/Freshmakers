@@ -31,6 +31,7 @@ const Reports = lazy(() => import('./pages/Reports'));
 const Masters = lazy(() => import('./pages/Masters'));
 const MastersHub = lazy(() => import('./pages/MastersHub'));
 const Users = lazy(() => import('./pages/Users'));
+const Hierarchy = lazy(() => import('./pages/Hierarchy'));
 const MyAttendance = lazy(() => import('./pages/MyAttendance'));
 const SiteGrnForm = lazy(() => import('./pages/SiteGrnForm'));
 const AuditLog = lazy(() => import('./pages/AuditLog'));
@@ -74,6 +75,7 @@ export default function App() {
         <Route path="reports" element={<Reports />} />
         <Route path="masters" element={<MastersHub />} />
         <Route path="masters/users" element={<Users />} />
+        <Route path="masters/hierarchy" element={<Hierarchy />} />
         <Route path="masters/:kind" element={<Masters />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

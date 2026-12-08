@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { siteLabel } from '../lib/format';
 import { api } from '../lib/api';
 import { invalidateLookups, useApi, useLookups, useQueryState } from '../lib/hooks';
 import { Badge, Card, ErrorBox, Icon, PageHeader, Spinner, Tabs, useToast } from '../components/ui';
@@ -94,7 +95,7 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
   // site staff also see wherever their linked employee is deployed today
   const sitesText = (u: any) => [u.site_ids.length ? `${u.site_ids.length} site(s)` : '', u.employee_id ? 'where deployed' : ''].filter(Boolean).join(' + ') || 'No sites';
   const scopeText = (u: any) => (u.role_scope === 'SITES' ? sitesText(u) : u.role_scope === 'REGION' ? (u.region_name ? `${u.region_name} region` : 'All regions') : u.vendor_name ?? 'All sites');
-  const sites = (lk?.sites ?? []).filter((s) => !siteFilter || s.name.toLowerCase().includes(siteFilter.toLowerCase()) || s.client_name.toLowerCase().includes(siteFilter.toLowerCase()));
+  const sites = (lk?.sites ?? []).filter((s) => !siteFilter || `${siteLabel(s)} ${s.client_name}`.toLowerCase().includes(siteFilter.toLowerCase()));
   const editing = edit ? scopeOf(edit.role) : undefined;
   const self = edit?.id === user?.id;
   const assignable = roles.filter((r) => r.code !== 'ADMIN' || isRole());
@@ -167,7 +168,7 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
                     <label key={s.id} className="check small">
                       <input type="checkbox" checked={edit.site_ids.includes(s.id)}
                         onChange={(e) => setEdit({ ...edit, site_ids: e.target.checked ? [...edit.site_ids, s.id] : edit.site_ids.filter((x: number) => x !== s.id) })} />
-                      {s.name}
+                      {siteLabel(s)}
                     </label>
                   ))}
                 </div>

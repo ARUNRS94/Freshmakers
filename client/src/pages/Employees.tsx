@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useLookups, useQueryState, useApi } from '../lib/hooks';
 import { CredentialsModal, type Credentials } from '../components/Credentials';
 import { api } from '../lib/api';
-import { fmtDate, money } from '../lib/format';
+import { fmtDate, money, siteLabel } from '../lib/format';
 import { Badge, Card, PageHeader, Tabs, useToast } from '../components/ui';
 import { MasterPage } from '../components/MasterPage';
 import { DataTable } from '../components/DataTable';
@@ -14,7 +14,7 @@ export default function Employees() {
   const lk = useLookups();
   const { allowed } = useAuth();
   // the customer name too, so a site can be found by either
-  const sites = (lk?.sites ?? []).map((s) => ({ value: s.id, label: `${s.name} (${s.client_name})` }));
+  const sites = (lk?.sites ?? []).map((s) => ({ value: s.id, label: siteLabel(s) }));
   const emps = (lk?.employees ?? []).map((e) => ({ value: e.id, label: `${e.name} (${e.code})` }));
   return (
     <>
@@ -31,7 +31,9 @@ export default function Employees() {
           { key: 'to_date', label: 'To', render: (r) => (r.to_date ? fmtDate(r.to_date) : <span className="text-green">Current</span>) },
         ]}
         fields={[
-          { key: 'employee_id', label: 'Employee', type: 'select', options: emps, required: true }, { key: 'site_id', label: 'Site', type: 'select', options: sites, required: true },
+          { key: 'employee_id', label: 'Employee', type: 'select', options: emps, required: true },
+          { key: 'site_ids', label: 'Sites', type: 'multiselect', options: sites, required: true, createOnly: true, hint: 'Pick every site this person covers; a supervisor can cover many' },
+          { key: 'site_id', label: 'Site', type: 'select', options: sites, required: true, editOnly: true },
           { key: 'from_date', label: 'From', type: 'date', required: true }, { key: 'to_date', label: 'To', type: 'date', hint: 'Leave blank for ongoing' },
           { key: 'shift', label: 'Shift', type: 'select', defaultValue: 'MORNING', options: ['MORNING', 'EVENING', 'NIGHT', 'GENERAL'].map((s) => ({ value: s, label: s })) },
           { key: 'notes', label: 'Notes', type: 'textarea' },

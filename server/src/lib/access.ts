@@ -53,6 +53,7 @@ export const MODULES = [
   { key: 'customer_rates', label: 'Customer rates', group: 'Masters', view: GOODS_SIDE, edit: ['FINANCE', 'CBO'] },
   { key: 'site_levels', label: 'Site reorder levels', group: 'Masters', view: [...GOODS_SIDE, 'OPS_HEAD', 'SUPERVISOR'], edit: ['OPS_HEAD', 'SUPERVISOR', 'SCM'] },
   { key: 'users', label: 'Users', group: 'Administration', view: [], edit: [] },
+  { key: 'hierarchy', label: 'Hierarchy map', group: 'Administration', view: ['OPS_HEAD', 'CBO', 'SCM'], edit: [] },
   { key: 'settings', label: 'Indent approval chain', group: 'Administration', edit: [] },
   { key: 'audit', label: 'Audit log', group: 'Administration', view: [] },
 ] as const satisfies readonly ModuleDef[];
@@ -108,6 +109,7 @@ export const VIEW_GATES: Gate[] = [
   { path: '/client-rates', module: 'customer_rates' },
   { path: '/site-item-settings', module: 'site_levels' },
   { path: '/users', module: 'users' },
+  { path: '/hierarchy', module: 'hierarchy' },
   { path: '/roles', module: 'users' },
   { path: '/audit', module: 'audit' },
 ];

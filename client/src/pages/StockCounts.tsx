@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { siteLabel } from '../lib/format';
 import { api, qs } from '../lib/api';
 import { useApi, useLookups } from '../lib/hooks';
 import { fmtDate, num, qty, today } from '../lib/format';
@@ -78,7 +79,7 @@ function CountForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => v
         <Field label="Location">
           <select className="input" value={loc} onChange={(e) => setLoc(e.target.value)}>
             {allowed('stock_counts', 'edit') && <optgroup label="Warehouses">{lk?.warehouses.map((w) => <option key={w.id} value={`w${w.id}`}>{w.name}</option>)}</optgroup>}
-            <optgroup label="Sites">{lk?.sites.map((s) => <option key={s.id} value={`s${s.id}`}>{s.name}</option>)}</optgroup>
+            <optgroup label="Sites">{lk?.sites.map((s) => <option key={s.id} value={`s${s.id}`}>{siteLabel(s)}</option>)}</optgroup>
           </select>
         </Field>
         <Field label="Count date"><Input type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} /></Field>

@@ -1,4 +1,5 @@
 import { useApi, useLookups, useQueryState } from '../lib/hooks';
+import { siteLabel } from '../lib/format';
 import { qs } from '../lib/api';
 import { money, num, qty, fmtDate } from '../lib/format';
 import { Badge, Card, PageHeader, Tabs } from '../components/ui';
@@ -94,7 +95,7 @@ function Ledger({ f, set }: P) {
           onChange={(e) => { const v = e.target.value; set(v.startsWith('s') ? { site_id: v.slice(1), warehouse_id: undefined } : { warehouse_id: v.slice(1) || undefined, site_id: undefined }); }}>
           <option value="">Choose a site / warehouse…</option>
           {lk?.warehouses.length && <optgroup label="Warehouses">{lk.warehouses.map((w) => <option key={w.id} value={`w${w.id}`}>{w.name}</option>)}</optgroup>}
-          <optgroup label="Sites">{lk?.sites.map((s) => <option key={s.id} value={`s${s.id}`}>{s.name}</option>)}</optgroup>
+          <optgroup label="Sites">{lk?.sites.map((s) => <option key={s.id} value={`s${s.id}`}>{siteLabel(s)}</option>)}</optgroup>
         </select>
         <select className="input" value={f.item_id ?? ''} onChange={(e) => set({ item_id: e.target.value })} aria-label="Item">
           <option value="">All items</option>

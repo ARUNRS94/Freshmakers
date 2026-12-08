@@ -16,6 +16,7 @@ import people from './routes/people.js';
 import analytics from './routes/analytics.js';
 import masterData from './routes/masterData.js';
 import admin from './routes/admin.js';
+import hierarchy from './routes/hierarchy.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -68,6 +69,7 @@ app.post('/api/auth/change-password', async (req, res) => {
 app.use('/api', viewGate);
 app.use('/api/master-data', masterData);
 app.use('/api', admin);
+app.use('/api', hierarchy);
 app.use('/api', masters);
 app.use('/api', inventory);
 app.use('/api', operations);

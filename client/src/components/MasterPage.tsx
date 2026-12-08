@@ -5,6 +5,7 @@ import { Badge, Card, ErrorBox, Icon, useToast } from './ui';
 import { Field, Input, Modal } from './Form';
 import { DataTable, type Column } from './DataTable';
 import { SearchSelect } from './SearchSelect';
+import { MultiSelect } from './MultiSelect';
 
 /** longer lists than this get a type-to-search dropdown */
 const SEARCH_FROM = 10;
@@ -12,12 +13,16 @@ const SEARCH_FROM = 10;
 export interface FieldDef {
   key: string;
   label: string;
-  type?: 'text' | 'number' | 'select' | 'date' | 'checkbox' | 'textarea' | 'email';
+  type?: 'text' | 'number' | 'select' | 'multiselect' | 'date' | 'checkbox' | 'textarea' | 'email';
   options?: { value: string | number; label: string }[];
   required?: boolean;
   hint?: string;
   span?: boolean;
   defaultValue?: unknown;
+  /** only when adding a record */
+  createOnly?: boolean;
+  /** only when editing a record */
+  editOnly?: boolean;
 }
 
 interface Props {
@@ -45,22 +50,28 @@ export function MasterPage({ endpoint, title, columns, fields, canEdit, query = 
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const blank = () => Object.fromEntries(fields.map((f) => [f.key, f.defaultValue ?? (f.type === 'checkbox' ? true : '')]));
+  const blank = () => Object.fromEntries(fields.map((f) => [f.key, f.defaultValue ?? (f.type === 'checkbox' ? true : f.type === 'multiselect' ? [] : '')]));
+
+  const visible = (list: FieldDef[]) => list.filter((f) => (edit?.id ? !f.createOnly : !f.editOnly));
 
   const save = async () => {
     setBusy(true);
     setErr('');
     try {
       const body: Record<string, unknown> = {};
-      for (const f of fields) {
+      for (const f of visible(fields)) {
         let v = edit![f.key];
         if (f.type === 'number' && v !== '' && v !== null && v !== undefined) v = Number(v);
         body[f.key] = v === undefined ? null : v;
       }
+      let note = 'Saved';
       if (edit!.id) await api(`${endpoint}/${edit!.id}`, { method: 'PUT', body });
-      else await api(endpoint, { body });
+      else {
+        const r = await api<any>(endpoint, { body });
+        if (r?.skipped?.length) note = `Saved. Already deployed for that period at: ${r.skipped.join(', ')}`;
+      }
       invalidateLookups();
-      toast('Saved');
+      toast(note);
       setEdit(null);
       reload();
     } catch (e: any) {
@@ -99,9 +110,11 @@ export function MasterPage({ endpoint, title, columns, fields, canEdit, query = 
         <ErrorBox>{err}</ErrorBox>
         {edit && (
           <div className="form-grid">
-            {fields.map((f) => (
-              <Field key={f.key} label={f.label} required={f.required} hint={f.hint} className={f.span || f.type === 'textarea' ? 'span-all' : ''}>
-                {f.type === 'select' && (f.options?.length ?? 0) > SEARCH_FROM ? (
+            {visible(fields).map((f) => (
+              <Field key={f.key} label={f.label} required={f.required} hint={f.hint} className={f.span || f.type === 'textarea' || f.type === 'multiselect' ? 'span-all' : ''}>
+                {f.type === 'multiselect' ? (
+                  <MultiSelect value={edit[f.key] || []} options={f.options ?? []} label={f.label} onChange={(v) => setEdit({ ...edit, [f.key]: v })} />
+                ) : f.type === 'select' && (f.options?.length ?? 0) > SEARCH_FROM ? (
                   <SearchSelect value={edit[f.key]} options={f.options!} required={f.required} label={f.label} onChange={(v) => setEdit({ ...edit, [f.key]: v })} />
                 ) : f.type === 'select' ? (
                   <select className="input" value={edit[f.key] ?? ''} onChange={(e) => setEdit({ ...edit, [f.key]: e.target.value })}>

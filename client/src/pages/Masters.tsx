@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { siteLabel } from '../lib/format';
 import { useParams } from 'react-router-dom';
 import { api, qs } from '../lib/api';
 import { useLookups, useQueryState } from '../lib/hooks';
@@ -263,7 +264,7 @@ function SiteLevels() {
   };
   const editable = allowed('site_levels', 'edit');
   return (
-    <Card title={<select className="input" style={{ minWidth: 240 }} value={siteId} onChange={(e) => setSiteId(e.target.value)} aria-label="Site">{lk?.sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>}
+    <Card title={<select className="input" style={{ minWidth: 240 }} value={siteId} onChange={(e) => setSiteId(e.target.value)} aria-label="Site">{lk?.sites.map((s) => <option key={s.id} value={s.id}>{siteLabel(s)}</option>)}</select>}
       actions={editable && <button className="btn btn-sm" onClick={save}>Save levels</button>}>
       <ErrorBox>{err}</ErrorBox>
       <p className="muted small" style={{ marginBottom: '.75rem' }}>Override the default reorder level for this site. Leave blank to use the item default.</p>

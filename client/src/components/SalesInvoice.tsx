@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../lib/api';
 import { useApi, useLookups } from '../lib/hooks';
-import { fmtDate, money, today } from '../lib/format';
+import { fmtDate, money, siteLabel, today } from '../lib/format';
 import { invoicePdf } from '../lib/documents';
 import { Badge, ErrorBox, Icon, Spinner, Stat, useToast } from './ui';
 import { Field, Input, Modal, Select } from './Form';
@@ -61,7 +61,7 @@ export function NewInvoiceModal({ onClose, onCreated }: { onClose: () => void; o
           <SearchSelect value={clientId} required label="Customer" options={(lk?.clients ?? []).map((c) => ({ value: c.id, label: `${c.name} (${c.code})` }))} onChange={(v) => { setClientId(v); setSiteId(''); }} />
         </Field>
         <Field label="Site" hint="Optional">
-          <Select value={siteId} placeholder="—" onChange={(e) => setSiteId(e.target.value)} options={(lk?.sites ?? []).filter((s) => String(s.client_id) === clientId).map((s) => ({ value: s.id, label: s.name }))} />
+          <Select value={siteId} placeholder="—" onChange={(e) => setSiteId(e.target.value)} options={(lk?.sites ?? []).filter((s) => String(s.client_id) === clientId).map((s) => ({ value: s.id, label: siteLabel(s) }))} />
         </Field>
         <Field label="Invoice date"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
       </div>

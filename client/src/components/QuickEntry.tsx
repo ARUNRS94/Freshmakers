@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from 'react';
 import { useLookups, type Lookups } from '../lib/hooks';
-import { money } from '../lib/format';
+import { money, siteLabel } from '../lib/format';
 import { Icon } from './ui';
 import { Select } from './Form';
 import { validLines, type Line } from './LineItems';
@@ -36,9 +36,9 @@ export function Stepper({ value, onChange, label, disabled }: { value: string; o
 export function SiteSelect({ value, onChange, disabled }: { value: string; onChange: (id: string) => void; disabled?: boolean }) {
   const lk = useLookups();
   const sites = lk?.sites ?? [];
-  if (sites.length === 1) return <div className="input input-static">{sites[0].name}</div>;
+  if (sites.length === 1) return <div className="input input-static">{siteLabel(sites[0])}</div>;
   return <Select value={value} disabled={disabled} aria-label="Site" onChange={(e) => onChange(e.target.value)}
-    options={sites.map((s) => ({ value: s.id, label: `${s.name} (${s.client_name})` }))} />;
+    options={sites.map((s) => ({ value: s.id, label: siteLabel(s) }))} />;
 }
 
 export function Seg({ value, options, onChange, label }: { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void; label: string }) {

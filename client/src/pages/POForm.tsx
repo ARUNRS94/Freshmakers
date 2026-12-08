@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { siteLabel } from '../lib/format';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError, qs } from '../lib/api';
 import { useLookups } from '../lib/hooks';
@@ -78,7 +79,7 @@ export default function POForm() {
             <Field label="Deliver to" required>
               <select className="input" value={dest} onChange={(e) => setDest(e.target.value)}>
                 <optgroup label="Warehouses">{lk?.warehouses.map((w) => <option key={w.id} value={`w${w.id}`}>{w.name}</option>)}</optgroup>
-                <optgroup label="Direct to site">{lk?.sites.map((s) => <option key={s.id} value={`s${s.id}`}>{s.name}</option>)}</optgroup>
+                <optgroup label="Direct to site">{lk?.sites.map((s) => <option key={s.id} value={`s${s.id}`}>{siteLabel(s)}</option>)}</optgroup>
               </select>
             </Field>
             <Field label="Expected delivery">
