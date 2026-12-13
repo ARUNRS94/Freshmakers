@@ -4,6 +4,7 @@ import { CredentialsModal, type Credentials } from '../components/Credentials';
 import { api } from '../lib/api';
 import { DESIGNATIONS, fmtDate, money, siteLabel } from '../lib/format';
 import { Badge, Card, PageHeader, Tabs, useToast } from '../components/ui';
+import { ImportExport } from '../components/ImportExport';
 import { MasterPage } from '../components/MasterPage';
 import { DataTable } from '../components/DataTable';
 import { useAuth } from '../lib/auth';
@@ -13,15 +14,17 @@ export default function Employees() {
   const [f, set] = useQueryState({ tab: 'staff' });
   const lk = useLookups();
   const { allowed } = useAuth();
+  const [ver, setVer] = useState(0);
   // the customer name too, so a site can be found by either
   const sites = (lk?.sites ?? []).map((s) => ({ value: s.id, label: siteLabel(s) }));
   const emps = (lk?.employees ?? []).map((e) => ({ value: e.id, label: `${e.name} (${e.code})` }));
   return (
     <>
-      <PageHeader title="Staff & deployment" subtitle="Who is deployed at which site, and on which shift" />
+      <PageHeader title="Staff & deployment" subtitle="Who is deployed at which site, and on which shift"
+        actions={f.tab !== 'gaps' && <ImportExport key={f.tab} master={f.tab === 'deployments' ? 'deployments' : 'employees'} onImported={() => setVer((v) => v + 1)} />} />
       <Tabs value={f.tab} onChange={(t) => set({ tab: t })} tabs={[{ value: 'staff', label: 'Employees' }, { value: 'deployments', label: 'Deployments' }, { value: 'gaps', label: 'Coverage gaps' }]} />
-      {f.tab === 'staff' && <EmployeeMaster />}
-      {f.tab === 'deployments' && <MasterPage endpoint="/deployments" title="Deployments" canEdit={allowed('deployments', 'edit')} newLabel="Deploy employee" query={qs({ site_id: f.site_id })}
+      {f.tab === 'staff' && <EmployeeMaster key={ver} />}
+      {f.tab === 'deployments' && <MasterPage version={ver} endpoint="/deployments" title="Deployments" canEdit={allowed('deployments', 'edit')} newLabel="Deploy employee" query={qs({ site_id: f.site_id })}
         toolbar={<select className="input" style={{ width: 'auto', maxWidth: 240 }} value={f.site_id ?? ''} onChange={(e) => set({ site_id: e.target.value })} aria-label="Site"><option value="">All sites</option>{sites.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>}
         columns={[
           { key: 'employee_name', label: 'Employee', primary: true, render: (r) => <span>{r.employee_name} <span className="muted small">{r.employee_code} · {r.designation}</span></span> },

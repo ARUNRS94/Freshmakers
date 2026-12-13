@@ -20,7 +20,8 @@ function master(req: Request) {
 }
 
 /** Ops heads and other scoped users only reach their own sites */
-const siteScope = (req: Request, def: MasterDef) => (def.key === 'sites' ? req.user.siteIds : null);
+const siteScope = (req: Request, def: MasterDef) => (def.siteColumn ? req.user.siteIds : null);
+const pkOf = (def: MasterDef) => def.pk ?? ['id'];
 
 const columnsOf = (def: MasterDef) => def.fields.map((f) => ({ key: f.column, label: f.label }));
 
@@ -30,7 +31,7 @@ r.get('/', async (req, res) => {
     const scope = siteScope(req, d);
     return scope === null
       ? one<{ n: number }>(`SELECT COUNT(*)::int n FROM ${d.table}`)
-      : one<{ n: number }>(`SELECT COUNT(*)::int n FROM ${d.table} WHERE id = ANY($1)`, [scope]);
+      : one<{ n: number }>(`SELECT COUNT(*)::int n FROM ${d.table} WHERE ${d.siteColumn} = ANY($1)`, [scope]);
   }));
   res.json(visible.map((d, i) => ({
     key: d.key, label: d.label, manage: d.manage, needs: d.needs, count: counts[i]!.n, can_import: canEdit(req, d),
@@ -64,7 +65,7 @@ r.get('/:key/export', async (req, res) => {
   const scope = siteScope(req, def);
   const [refs, rows] = await Promise.all([
     loadRefs(def),
-    scope === null ? q<any>(`SELECT * FROM ${def.table} ORDER BY id`) : q<any>(`SELECT * FROM ${def.table} WHERE id = ANY($1) ORDER BY id`, [scope]),
+    scope === null ? q<any>(`SELECT * FROM ${def.table} ORDER BY ${pkOf(def).join(',')}`) : q<any>(`SELECT * FROM ${def.table} WHERE ${def.siteColumn} = ANY($1) ORDER BY ${pkOf(def).join(',')}`, [scope]),
   ]);
   res.json({
     columns: columnsOf(def),
@@ -145,8 +146,14 @@ async function runImport(def: MasterDef, csv: string, dryRun: boolean, req: Requ
       if (keyComplete && !found)
         for (const f of def.fields) if (f.required && values[f.column] === undefined && !invalid.has(f.column)) fail(f.label, 'is required for a new record');
       if (scope !== null) {
-        if (found && !scope.includes(found.id)) fail(keyFields[0].label, 'This site is outside your region');
-        if (values.region_id !== undefined && values.region_id !== req.user.region_id) fail('Region', 'You can only use your own region');
+        const col = def.siteColumn!;
+        if (found && !scope.includes(found[col])) fail(keyFields[0].label, 'This site is outside your area');
+        else if (col !== 'id' && values[col] !== undefined && !scope.includes(values[col] as number)) fail('Site Code', 'This site is outside your area');
+        if (def.key === 'sites' && values.region_id !== undefined && values.region_id !== req.user.region_id) fail('Region', 'You can only use your own region');
+      }
+      if (!rowErrors.length && def.check) {
+        const problem = await def.check(values, found, c);
+        if (problem) fail('', problem);
       }
       if (rowErrors.length) { errors.push(...rowErrors); continue; }
 
@@ -157,7 +164,8 @@ async function runImport(def: MasterDef, csv: string, dryRun: boolean, req: Requ
       const params = columns.map((col) => values[col]);
       await c.query('SAVEPOINT import_row');
       try {
-        if (found) await c.query(`UPDATE ${def.table} SET ${columns.map((col, i) => `${col}=$${i + 1}`).join(',')} WHERE id=$${columns.length + 1}`, [...params, found.id]);
+        const pk = pkOf(def);
+        if (found) await c.query(`UPDATE ${def.table} SET ${columns.map((col, i) => `${col}=$${i + 1}`).join(',')} WHERE ${pk.map((k, i) => `${k}=$${columns.length + i + 1}`).join(' AND ')}`, [...params, ...pk.map((k) => found[k])]);
         else await c.query(`INSERT INTO ${def.table}(${columns.join(',')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(',')})`, params);
         await c.query('RELEASE SAVEPOINT import_row');
         if (found) updated++; else created++;

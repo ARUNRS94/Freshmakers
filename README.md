@@ -63,11 +63,12 @@ Production: `npm run build && npm start`. One Node process serves the API and th
 - **Phone-first design**: bottom tab bar per role, tables turn into cards on phones, filters collapse, dialogs become bottom sheets, dark mode
 
 ## Masters import and export
-*Setup → Masters* lists every master with **Template**, **Export**, **Import** and **Manage** actions. Files are CSV (opens in Excel; save as "CSV UTF-8").
+*Setup → Masters* lists every master with **Template**, **Export**, **Import** and **Manage** actions. Files are CSV (opens in Excel; save as "CSV UTF-8"). The same **Template / Export / Import** buttons are also at the top of each master page (and on *People → Staff & deployment* for employees and deployments).
 - Import upserts on the natural key (code, or vendor/customer + item + effective date for rates). Blank cells keep the current value on existing records.
 - Every import is previewed first and is all-or-nothing: one bad row means nothing is saved.
-- Import in dependency order: Regions → Customers → Sites; Items and Vendors → rates. Rows starting with `#` are ignored, so template hint and example rows are safe to leave in.
-- Import and export follow the role access table. Users and deployments are not included.
+- Masters covered: regions, payment terms, customers, sites, warehouses, goods types, units, item categories, items, vendors, vendor and customer rates, employees, deployments (employee + site + from date; overlapping deployments are refused) and site reorder levels (site + item).
+- Import in dependency order: Regions and Payment terms → Customers → Sites; Items and Vendors → rates; Employees and Sites → Deployments; Sites and Items → Site reorder levels. Rows starting with `#` are ignored, so template hint and example rows are safe to leave in.
+- Import and export follow the role access table; site-scoped users only export and import their own sites. Users (logins and passwords) and the hierarchy map are not included.
 
 ## Roles, access and audit
 - *Setup → Users, roles & access* manages logins, custom roles and a View / Edit table per role. The server enforces the table on every request. Admin always has full access, and only an admin can change role access.

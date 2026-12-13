@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import type { ModuleKey } from './access.js';
 
 export interface Ref {
@@ -37,6 +38,12 @@ export interface MasterDef {
   /** masters that must already hold the records this one refers to */
   needs: string[];
   fields: MasterField[];
+  /** primary key columns (default id); updates match on these */
+  pk?: string[];
+  /** column holding the site, so site-scoped users only see and import their own sites */
+  siteColumn?: string;
+  /** extra per-row check run inside the import transaction; returns a problem or nothing */
+  check?: (values: Record<string, unknown>, found: Record<string, any> | undefined, db: PoolClient) => Promise<string | undefined>;
 }
 
 const REGION: Ref = { table: 'regions', match: ['name', 'code'], show: 'name', noun: 'region' };
@@ -47,6 +54,7 @@ const UNIT: Ref = { table: 'units', match: ['code', 'name'], show: 'code', noun:
 const ITEM_CATEGORY: Ref = { table: 'item_categories', match: ['name'], show: 'name', noun: 'item category' };
 const EMPLOYEE: Ref = { table: 'employees', match: ['code'], show: 'code', noun: 'employee' };
 const PAYMENT_TERM: Ref = { table: 'payment_terms', match: ['name'], show: 'name', noun: 'payment term' };
+const SITE: Ref = { table: 'sites', match: ['code'], show: 'code', noun: 'site' };
 const VENDOR: Ref = { table: 'vendors', match: ['code'], show: 'code', noun: 'vendor' };
 
 const ACTIVE: MasterField = { column: 'active', label: 'Active', type: 'bool', example: 'Yes' };
@@ -58,6 +66,16 @@ export const MASTERS: MasterDef[] = [
     fields: [
       { column: 'name', label: 'Name', key: true, required: true, example: 'North' },
       { column: 'code', label: 'Code', example: 'N' },
+      ACTIVE,
+    ],
+  },
+  {
+    key: 'payment-terms', label: 'Payment terms', table: 'payment_terms', manage: '/masters/payment-terms',
+    module: 'payment_terms', needs: [],
+    fields: [
+      { column: 'name', label: 'Name', key: true, required: true, example: 'Net 60' },
+      { column: 'days', label: 'Days', type: 'int', required: true, example: '60' },
+      { column: 'notes', label: 'Notes', example: 'Large corporate customers' },
       ACTIVE,
     ],
   },
@@ -80,7 +98,7 @@ export const MASTERS: MasterDef[] = [
     ],
   },
   {
-    key: 'sites', label: 'Sites', table: 'sites', manage: '/masters/sites',
+    key: 'sites', label: 'Sites', table: 'sites', manage: '/masters/sites', siteColumn: 'id',
     module: 'sites', needs: ['Customers', 'Regions'],
     fields: [
       { column: 'code', label: 'Code', key: true, required: true, example: 'ST900' },
@@ -204,6 +222,39 @@ export const MASTERS: MasterDef[] = [
       { column: 'room_rent', label: 'Room Rent', type: 'number', example: '3000' },
       { column: 'reports_to', label: 'Reports To', ref: EMPLOYEE, example: 'EMP0002' },
       ACTIVE,
+    ],
+  },
+  {
+    key: 'deployments', label: 'Deployments', table: 'deployments', manage: '/employees?tab=deployments', siteColumn: 'site_id',
+    module: 'deployments', needs: ['Employees', 'Sites'],
+    fields: [
+      { column: 'employee_id', label: 'Employee Code', key: true, required: true, ref: EMPLOYEE, example: 'EMP9001' },
+      { column: 'site_id', label: 'Site Code', key: true, required: true, ref: SITE, example: 'ST900' },
+      { column: 'from_date', label: 'From Date', key: true, type: 'date', todayIfBlank: true, example: '01-07-2026' },
+      { column: 'to_date', label: 'To Date', type: 'date', example: '' },
+      { column: 'shift', label: 'Shift', example: 'GENERAL' },
+      { column: 'notes', label: 'Notes', example: '' },
+    ],
+    check: async (v, found, db) => {
+      const from = String(v.from_date ?? found?.from_date);
+      const to = v.to_date !== undefined ? String(v.to_date) : found?.to_date ? String(found.to_date) : null;
+      if (to && to < from) return 'To Date is before From Date';
+      const clash = await db.query(
+        `SELECT 1 FROM deployments WHERE employee_id=$1 AND site_id=$2 AND id IS DISTINCT FROM $3
+           AND from_date <= COALESCE($5::date, 'infinity') AND COALESCE(to_date, 'infinity') >= $4::date LIMIT 1`,
+        [v.employee_id, v.site_id, found?.id ?? null, from, to]);
+      return clash.rowCount ? 'Overlaps another deployment of this employee at this site' : undefined;
+    },
+  },
+  {
+    key: 'site-levels', label: 'Site reorder levels', table: 'site_item_settings', manage: '/masters/site-levels',
+    pk: ['site_id', 'item_id'], siteColumn: 'site_id',
+    module: 'site_levels', needs: ['Sites', 'Items'],
+    fields: [
+      { column: 'site_id', label: 'Site Code', key: true, required: true, ref: SITE, example: 'ST900' },
+      { column: 'item_id', label: 'Item Code', key: true, required: true, ref: ITEM, example: 'COCOA' },
+      { column: 'reorder_level', label: 'Reorder Level', type: 'number', example: '3' },
+      { column: 'max_level', label: 'Max Level', type: 'number', example: '10' },
     ],
   },
 ];

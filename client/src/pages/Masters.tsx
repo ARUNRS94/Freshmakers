@@ -6,6 +6,7 @@ import { useLookups, useQueryState } from '../lib/hooks';
 import { money, num, fmtDate } from '../lib/format';
 import { Badge, Card, ErrorBox, PageHeader, Spinner, useToast } from '../components/ui';
 import { MasterPage } from '../components/MasterPage';
+import { ImportExport } from '../components/ImportExport';
 import { useAuth } from '../lib/auth';
 import { EmployeeMaster } from './Employees';
 
@@ -25,11 +26,15 @@ export default function Masters() {
   const categories = (lk?.item_categories ?? []).map((c) => ({ value: c.id, label: `${c.name} (${c.route === 'DIRECT' ? 'direct from vendor' : 'via warehouse'})` }));
   const paymentTerms = (lk?.payment_terms ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.days} days)` }));
 
-  switch (kind) {
+  const [ver, setVer] = useState(0);
+  // bulk template / export / import for this master; a finished import reloads the page below
+  const io = kind ? <ImportExport master={kind} onImported={() => setVer((v) => v + 1)} /> : null;
+
+  const page = (() => { switch (kind) {
     case 'regions':
       return (
         <>
-          <PageHeader title="Region master" subtitle="Regions that customers, sites and warehouses belong to" />
+          <PageHeader actions={io} title="Region master" subtitle="Regions that customers, sites and warehouses belong to" />
           <MasterPage endpoint="/regions" title="Regions" canEdit={allowed('regions', 'edit')} newLabel="Add region" columns={[{ key: 'name', label: 'Region', primary: true }, { key: 'code', label: 'Code' }]}
             fields={[{ key: 'name', label: 'Name', required: true }, { key: 'code', label: 'Code' }, { key: 'active', label: 'Active', type: 'checkbox' }]} />
         </>
@@ -37,7 +42,7 @@ export default function Masters() {
     case 'customers':
       return (
         <>
-          <PageHeader title="Customer master" subtitle="Customer companies, with credit limits and payment terms" />
+          <PageHeader actions={io} title="Customer master" subtitle="Customer companies, with credit limits and payment terms" />
           <MasterPage endpoint="/clients" title="Customers" canEdit={allowed('customers', 'edit')} newLabel="Add customer"
             columns={[
               { key: 'name', label: 'Customer', primary: true, render: (r) => <span>{r.name} <span className="muted small">{r.code}</span></span> },
@@ -59,7 +64,7 @@ export default function Masters() {
     case 'sites':
       return (
         <>
-          <PageHeader title="Site master" subtitle="Each site links to a customer and a region" />
+          <PageHeader actions={io} title="Site master" subtitle="Each site links to a customer and a region" />
           <MasterPage endpoint="/sites" title="Sites" canEdit={allowed('sites', 'edit')} newLabel="Add site" query={qs({ client_id: f.client_id, region_id: f.region_id })}
             toolbar={<>
               <select className="input" style={{ width: 'auto' }} value={f.region_id ?? ''} onChange={(e) => set({ region_id: e.target.value })} aria-label="Region"><option value="">All regions</option>{regions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
@@ -81,7 +86,7 @@ export default function Masters() {
     case 'warehouses':
       return (
         <>
-          <PageHeader title="Warehouse master" subtitle="Warehouses that supply your sites" />
+          <PageHeader actions={io} title="Warehouse master" subtitle="Warehouses that supply your sites" />
           <MasterPage endpoint="/warehouses" title="Warehouses" canEdit={allowed('warehouses', 'edit')} newLabel="Add warehouse"
             columns={[{ key: 'name', label: 'Warehouse', primary: true }, { key: 'code', label: 'Code' }, { key: 'region_name', label: 'Region' }, { key: 'address', label: 'Address' }]}
             fields={[{ key: 'code', label: 'Code', required: true }, { key: 'name', label: 'Name', required: true }, { key: 'region_id', label: 'Region', type: 'select', options: regions },
@@ -91,7 +96,7 @@ export default function Masters() {
     case 'items':
       return (
         <>
-          <PageHeader title="Item master" subtitle="Goods with MOQ, reorder levels and standard rates" />
+          <PageHeader actions={io} title="Item master" subtitle="Goods with MOQ, reorder levels and standard rates" />
           <MasterPage endpoint="/items" title="Items" canEdit={allowed('items', 'edit')} newLabel="Add item" query={qs({ category: f.category })}
             toolbar={<select className="input" style={{ width: 'auto' }} value={f.category ?? ''} onChange={(e) => set({ category: e.target.value })} aria-label="Goods type"><option value="">All goods</option>{goodsTypes.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select>}
             columns={[
@@ -126,7 +131,7 @@ export default function Masters() {
     case 'goods-types':
       return (
         <>
-          <PageHeader title="Goods type master" subtitle="How goods are classed for pricing, e.g. supply goods, MRP goods, store purchase" />
+          <PageHeader actions={io} title="Goods type master" subtitle="How goods are classed for pricing, e.g. supply goods, MRP goods, store purchase" />
           <MasterPage endpoint="/goods-types" title="Goods types" canEdit={allowed('items', 'edit')} newLabel="Add goods type"
             columns={[{ key: 'name', label: 'Goods type', primary: true }, { key: 'code', label: 'Code' }, { key: 'item_count', label: 'Items', align: 'right' }]}
             fields={[{ key: 'code', label: 'Code', required: true, hint: 'Short code, e.g. SUPPLY' }, { key: 'name', label: 'Name', required: true }, { key: 'active', label: 'Active', type: 'checkbox' }]} />
@@ -135,7 +140,7 @@ export default function Masters() {
     case 'units':
       return (
         <>
-          <PageHeader title="Unit master" subtitle="Units of measure used on items" />
+          <PageHeader actions={io} title="Unit master" subtitle="Units of measure used on items" />
           <MasterPage endpoint="/units" title="Units" canEdit={allowed('items', 'edit')} newLabel="Add unit"
             columns={[{ key: 'code', label: 'Unit', primary: true }, { key: 'name', label: 'Name' }, { key: 'item_count', label: 'Items', align: 'right' }]}
             fields={[{ key: 'code', label: 'Code', required: true, hint: 'e.g. KG, LTR, PCS' }, { key: 'name', label: 'Name', required: true }, { key: 'active', label: 'Active', type: 'checkbox' }]} />
@@ -144,7 +149,7 @@ export default function Masters() {
     case 'item-categories':
       return (
         <>
-          <PageHeader title="Item category master" subtitle="Each category sets how its items are supplied: through the warehouse on a DC, or direct from the vendor to the site (e.g. milk)" />
+          <PageHeader actions={io} title="Item category master" subtitle="Each category sets how its items are supplied: through the warehouse on a DC, or direct from the vendor to the site (e.g. milk)" />
           <MasterPage endpoint="/item-categories" title="Item categories" canEdit={allowed('items', 'edit')} newLabel="Add category"
             columns={[{ key: 'name', label: 'Category', primary: true }, { key: 'route', label: 'Supply route', render: (r) => <Badge>{r.route === 'DIRECT' ? 'Direct from vendor' : 'Via warehouse'}</Badge> },
               { key: 'item_count', label: 'Items', align: 'right' }]}
@@ -155,7 +160,7 @@ export default function Masters() {
     case 'payment-terms':
       return (
         <>
-          <PageHeader title="Payment term master" subtitle="Terms given to customers; invoice due dates follow them" />
+          <PageHeader actions={io} title="Payment term master" subtitle="Terms given to customers; invoice due dates follow them" />
           <MasterPage endpoint="/payment-terms" title="Payment terms" canEdit={allowed('payment_terms', 'edit')} newLabel="Add payment term"
             columns={[{ key: 'name', label: 'Payment term', primary: true }, { key: 'days', label: 'Days', align: 'right' }, { key: 'notes', label: 'Notes' }, { key: 'customer_count', label: 'Customers', align: 'right' }]}
             fields={[{ key: 'name', label: 'Name', required: true, hint: 'e.g. Net 30' }, { key: 'days', label: 'Days to pay', type: 'number', required: true, defaultValue: 30 },
@@ -165,7 +170,7 @@ export default function Masters() {
     case 'vendors':
       return (
         <>
-          <PageHeader title="Vendor master" subtitle="Regular suppliers and local-market sources, with payment terms" />
+          <PageHeader actions={io} title="Vendor master" subtitle="Regular suppliers and local-market sources, with payment terms" />
           <MasterPage endpoint="/vendors" title="Vendors" canEdit={allowed('vendors', 'edit')} newLabel="Add vendor"
             columns={[
               { key: 'name', label: 'Vendor', primary: true, render: (r) => <span>{r.name} <span className="muted small">{r.code}</span></span> },
@@ -189,7 +194,7 @@ export default function Masters() {
     case 'vendor-rates':
       return (
         <>
-          <PageHeader title="Vendor rate master" subtitle="Buying rates by vendor and item. Add a new row to revise a rate; history is kept." />
+          <PageHeader actions={io} title="Vendor rate master" subtitle="Buying rates by vendor and item. Add a new row to revise a rate; history is kept." />
           <MasterPage endpoint="/vendor-rates" title="Vendor rates" canEdit={allowed('vendor_rates', 'edit')} newLabel="Add rate" deletable query={qs({ vendor_id: f.vendor_id })}
             toolbar={<select className="input" style={{ width: 'auto', maxWidth: 240 }} value={f.vendor_id ?? ''} onChange={(e) => set({ vendor_id: e.target.value })} aria-label="Vendor"><option value="">All vendors</option>{vendors.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>}
             columns={[
@@ -206,7 +211,7 @@ export default function Masters() {
     case 'customer-rates':
       return (
         <>
-          <PageHeader title="Customer rate master" subtitle="Selling rates by customer and item" />
+          <PageHeader actions={io} title="Customer rate master" subtitle="Selling rates by customer and item" />
           <MasterPage endpoint="/client-rates" title="Customer rates" canEdit={allowed('customer_rates', 'edit')} newLabel="Add rate" query={qs({ client_id: f.client_id })}
             toolbar={<select className="input" style={{ width: 'auto', maxWidth: 240 }} value={f.client_id ?? ''} onChange={(e) => set({ client_id: e.target.value })} aria-label="Customer"><option value="">All customers</option>{customers.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>}
             columns={[
@@ -222,20 +227,21 @@ export default function Masters() {
     case 'site-levels':
       return (
         <>
-          <PageHeader title="Site reorder levels" subtitle="Override an item's reorder level for one site" />
+          <PageHeader actions={io} title="Site reorder levels" subtitle="Override an item's reorder level for one site" />
           <SiteLevels />
         </>
       );
     case 'employees':
       return (
         <>
-          <PageHeader title="Employee master" subtitle="Staff records. Deployments are under People → Staff & deployment." />
+          <PageHeader actions={io} title="Employee master" subtitle="Staff records. Deployments are under People → Staff & deployment." />
           <EmployeeMaster />
         </>
       );
     default:
       return <PageHeader title="Not found" />;
-  }
+  } })();
+  return <div key={ver}>{page}</div>;
 }
 
 function SiteLevels() {
