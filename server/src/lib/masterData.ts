@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { one } from './db.js';
 import type { ModuleKey } from './access.js';
 
 export interface Ref {
@@ -58,6 +59,11 @@ const SITE: Ref = { table: 'sites', match: ['code'], show: 'code', noun: 'site' 
 const VENDOR: Ref = { table: 'vendors', match: ['code'], show: 'code', noun: 'vendor' };
 
 /** Units that count as litres, which milk products must use */
+/** Named milk, measured in litres and in a category the vendor delivers straight to sites */
+export async function looksLikeMilk(db: PoolClient | undefined, name: unknown, uom: unknown, categoryId: unknown) {
+  if (!/\bmilk\b/i.test(String(name ?? '')) || !isLitre(uom)) return false;
+  return !!(await one(`SELECT 1 FROM item_categories WHERE id=$1 AND route='DIRECT'`, [categoryId], db));
+}
 export const isLitre = (uom: unknown) => /^(l|lt|ltr|ltrs|litre|litres|liter|liters)$/i.test(String(uom ?? ''));
 
 const ACTIVE: MasterField = { column: 'active', label: 'Active', type: 'bool', example: 'Yes' };
@@ -171,7 +177,11 @@ export const MASTERS: MasterDef[] = [
       { column: 'is_milk', label: 'Milk Product', type: 'bool', example: 'No' },
       ACTIVE,
     ],
-    check: async (v, found) => ((v.is_milk ?? found?.is_milk) && !isLitre(v.uom ?? found?.uom) ? 'A milk product must use litres (LTR) as its unit' : undefined),
+    check: async (v, found, db) => {
+      // a new item that is clearly milk goes on the milk indent page even if the column is left blank
+      if (!found && v.is_milk === undefined) v.is_milk = await looksLikeMilk(db, v.name, v.uom, v.category_id);
+      return (v.is_milk ?? found?.is_milk) && !isLitre(v.uom ?? found?.uom) ? 'A milk product must use litres (LTR) as its unit' : undefined;
+    },
   },
   {
     key: 'vendors', label: 'Vendors', table: 'vendors', manage: '/masters/vendors',

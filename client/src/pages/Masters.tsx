@@ -126,7 +126,9 @@ export default function Masters() {
               { key: 'mrp', label: 'MRP (₹)', type: 'number', hint: 'For MRP goods' },
               { key: 'gst_rate', label: 'GST %', type: 'number', defaultValue: 0 }, { key: 'hsn_code', label: 'HSN code' },
               { key: 'shelf_life_days', label: 'Shelf life (days)', type: 'number' },
-              { key: 'is_milk', label: 'Milk product', type: 'checkbox', defaultValue: false, hint: 'Ordered on the Milk indent page. The unit must be LTR.' }, { key: 'active', label: 'Active', type: 'checkbox' },
+              { key: 'is_milk', label: 'Milk product', type: 'checkbox', defaultValue: false, hint: 'Listed on the New milk indent page, in stock or not. The unit must be LTR.',
+                // ticked by itself for a new item that is clearly milk; the server does the same for imports
+                auto: (r) => /\bmilk\b/i.test(r.name) && /^(l|lt|ltrs?|lit(re|er)s?)$/i.test(r.uom) && lk?.item_categories.find((c) => String(c.id) === String(r.category_id))?.route === 'DIRECT' }, { key: 'active', label: 'Active', type: 'checkbox' },
             ]} />
         </>
       );

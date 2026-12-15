@@ -44,7 +44,8 @@ export default function MilkForm() {
   const already = useApi<any[]>(siteId ? `/milk/indents${qs({ site_id: siteId, from: day, to: day })}` : null);
   const same = (already.data ?? []).filter((x) => String(x.id) !== id && !['REJECTED', 'CANCELLED'].includes(x.status));
 
-  const milk = (lk?.items ?? []).filter((i) => i.is_milk);
+  // every active milk product, in stock or not: the vendor brings it to the site
+  const milk = (lk?.items ?? []).filter((i) => i.is_milk).sort((a, b) => a.name.localeCompare(b.name));
   const picked = milk.filter((p) => Number(qtys[p.id]) > 0);
   const total = picked.reduce((a, p) => a + Number(qtys[p.id]), 0);
   useUnsavedWarning(picked.length > 0 && !busy);

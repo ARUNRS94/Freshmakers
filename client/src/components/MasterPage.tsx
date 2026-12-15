@@ -19,6 +19,8 @@ export interface FieldDef {
   hint?: string;
   span?: boolean;
   defaultValue?: unknown;
+  /** while adding a record, a checkbox follows this until the person ticks or unticks it themselves */
+  auto?: (rec: Record<string, any>) => boolean;
   /** only when adding a record */
   createOnly?: boolean;
   /** only when editing a record */
@@ -51,6 +53,12 @@ export function MasterPage({ endpoint, title, columns, fields, canEdit, query = 
   const [busy, setBusy] = useState(false);
 
   const blank = () => Object.fromEntries(fields.map((f) => [f.key, f.defaultValue ?? (f.type === 'checkbox' ? true : f.type === 'multiselect' ? [] : '')]));
+
+  const change = (key: string, v: unknown) => {
+    const next: Record<string, any> = { ...edit, [key]: v };
+    if (!next.id) for (const f of fields) if (f.auto && !next[`_set_${f.key}`]) next[f.key] = f.auto(next);
+    setEdit(next);
+  };
 
   const visible = (list: FieldDef[]) => list.filter((f) => (edit?.id ? !f.createOnly : !f.editOnly));
 
@@ -113,20 +121,20 @@ export function MasterPage({ endpoint, title, columns, fields, canEdit, query = 
             {visible(fields).map((f) => (
               <Field key={f.key} label={f.label} required={f.required} hint={f.hint} className={f.span || f.type === 'textarea' || f.type === 'multiselect' ? 'span-all' : ''}>
                 {f.type === 'multiselect' ? (
-                  <MultiSelect value={edit[f.key] || []} options={f.options ?? []} label={f.label} onChange={(v) => setEdit({ ...edit, [f.key]: v })} />
+                  <MultiSelect value={edit[f.key] || []} options={f.options ?? []} label={f.label} onChange={(v) => change(f.key, v)} />
                 ) : f.type === 'select' && (f.options?.length ?? 0) > SEARCH_FROM ? (
-                  <SearchSelect value={edit[f.key]} options={f.options!} required={f.required} label={f.label} onChange={(v) => setEdit({ ...edit, [f.key]: v })} />
+                  <SearchSelect value={edit[f.key]} options={f.options!} required={f.required} label={f.label} onChange={(v) => change(f.key, v)} />
                 ) : f.type === 'select' ? (
-                  <select className="input" value={edit[f.key] ?? ''} onChange={(e) => setEdit({ ...edit, [f.key]: e.target.value })}>
+                  <select className="input" value={edit[f.key] ?? ''} onChange={(e) => change(f.key, e.target.value)}>
                     <option value="">—</option>
                     {f.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                   </select>
                 ) : f.type === 'checkbox' ? (
-                  <label className="check"><input type="checkbox" checked={!!edit[f.key]} onChange={(e) => setEdit({ ...edit, [f.key]: e.target.checked })} /> Yes</label>
+                  <label className="check"><input type="checkbox" checked={!!edit[f.key]} onChange={(e) => setEdit({ ...edit, [f.key]: e.target.checked, [`_set_${f.key}`]: true })} /> Yes</label>
                 ) : f.type === 'textarea' ? (
-                  <textarea className="input" value={edit[f.key] ?? ''} onChange={(e) => setEdit({ ...edit, [f.key]: e.target.value })} />
+                  <textarea className="input" value={edit[f.key] ?? ''} onChange={(e) => change(f.key, e.target.value)} />
                 ) : (
-                  <Input type={f.type ?? 'text'} step={f.type === 'number' ? 'any' : undefined} value={edit[f.key] ?? ''} onChange={(e) => setEdit({ ...edit, [f.key]: e.target.value })} />
+                  <Input type={f.type ?? 'text'} step={f.type === 'number' ? 'any' : undefined} value={edit[f.key] ?? ''} onChange={(e) => change(f.key, e.target.value)} />
                 )}
               </Field>
             ))}

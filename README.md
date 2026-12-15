@@ -101,7 +101,7 @@ Each **item category** has a supply route. An indent that mixes routes is split 
 - Site lists show *site code - site name - customer*, sorted by code.
 
 ## Milk
-- **Milk products** are items ticked *Milk product* in the Item master; their unit must be litres (LTR). Quantities are entered as litres and millilitres.
+- **Milk products** are items ticked *Milk product* in the Item master; their unit must be litres (LTR). The tick is set by itself for a new item named "milk", in litres, in a direct-from-vendor category. Every active milk product is on the New milk indent page, whether or not it is in stock. Quantities are entered as litres and millilitres.
 - **Vendor products:** *Vendor master → Products supplied* lists what a vendor supplies. Once a vendor has products listed, POs, local purchases and site GRNs for that vendor offer and accept only those. A vendor with none listed is not restricted. The list can also be imported (*Vendor products*).
 - **Flow:** Barista or Supervisor raises a milk indent (site, date, and a quantity against any of the milk products) → Ops Head approves, one by one or several at once → vendor delivers → site GRN adds the stock and creates the vendor bill. There is no SCM step. Nobody picks a vendor on the indent: it is filled in when exactly one vendor supplies everything on it, and otherwise chosen on the site GRN, which then lists only that vendor's milks at their agreed rates.
 - **PDF list:** *Milk → Milk indents* downloads the list on approval, or later from the Approved tab for a chosen day and vendor, with totals per product.

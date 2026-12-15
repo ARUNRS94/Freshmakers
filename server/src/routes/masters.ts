@@ -6,7 +6,7 @@ import { crudRouter } from '../lib/crud.js';
 import { canAccessSite, need, type AuthUser } from '../lib/auth.js';
 import { q, one, tx } from '../lib/db.js';
 import { bad, forbidden, notFound, num, str } from '../lib/http.js';
-import { isLitre } from '../lib/masterData.js';
+import { isLitre, looksLikeMilk } from '../lib/masterData.js';
 
 /** People limited to a region or to sites can only change sites inside it (an Ops Head cannot edit another region) */
 async function siteGuard(req: Request, body: any, id?: string) {
@@ -26,7 +26,8 @@ async function deploymentGuard(req: Request, body: any, id?: string) {
 }
 
 /** Milk is ordered in litres and millilitres, so a milk product has to be measured in litres */
-async function itemGuard(_req: Request, body: any) {
+async function itemGuard(_req: Request, body: any, id?: string) {
+  if (!id && body && body.is_milk === undefined) body.is_milk = await looksLikeMilk(undefined, body.name, body.uom, body.category_id);
   if (body?.is_milk && body.uom !== undefined && !isLitre(body.uom)) throw bad('A milk product must use litres (LTR) as its unit');
 }
 
