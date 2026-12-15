@@ -3,7 +3,8 @@ import type { PoolClient } from 'pg';
 import { q, one, tx, Where, nextDocNo, setting } from '../lib/db.js';
 import { need, assertSite, canAccessSite, hasAccess, siteFilters, type Role, type AuthUser } from '../lib/auth.js';
 import { bad, forbidden, notFound, date, num, must, today, addDays, lines } from '../lib/http.js';
-import { postLedger, stockQty, avgCost, ensureStock, vendorRate, clientRate, refreshIndent, audit, customerTermsDays } from '../lib/stock.js';
+import { postLedger, stockQty, avgCost, ensureStock, vendorRate, clientRate, refreshIndent, audit, customerTermsDays, assertVendorSupplies } from '../lib/stock.js';
+import { photoIds, savePhotos, sendPhoto } from '../lib/photos.js';
 
 const r = Router();
 
@@ -13,16 +14,17 @@ const RANK: Record<string, number> = { BARISTA: 1, MANAGER: 2, SUPERVISOR: 3, OP
 async function chain(): Promise<Role[]> {
   return setting<Role[]>('indent_approval_chain', ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO']);
 }
-/** Direct-from-vendor indents (e.g. milk) also need the SCM Manager's approval before the site receives */
-async function chainFor(route: string): Promise<Role[]> {
+/** Milk needs the Ops Head only; other direct-from-vendor indents also need the SCM Manager before the site receives */
+async function chainFor(ind: { route: string; kind?: string }): Promise<Role[]> {
+  if (ind.kind === 'MILK') return ['OPS_HEAD'];
   const ch = await chain();
-  return route === 'DIRECT' && !ch.includes('SCM') ? [...ch, 'SCM'] : ch;
+  return ind.route === 'DIRECT' && !ch.includes('SCM') ? [...ch, 'SCM'] : ch;
 }
 
-/** Supply route per item, from its category: WAREHOUSE (via a DC) or DIRECT (vendor to site) */
+/** Supply route per item, from its category: WAREHOUSE (via a DC) or DIRECT (vendor to site). Milk products are MILK. */
 async function itemRoutes(c: PoolClient, itemIds: number[]) {
   const rows = await q<{ id: number; route: string }>(
-    `SELECT i.id, COALESCE(ic.route, 'WAREHOUSE') route FROM items i LEFT JOIN item_categories ic ON ic.id=i.category_id WHERE i.id = ANY($1)`,
+    `SELECT i.id, CASE WHEN i.is_milk THEN 'MILK' ELSE COALESCE(ic.route, 'WAREHOUSE') END route FROM items i LEFT JOIN item_categories ic ON ic.id=i.category_id WHERE i.id = ANY($1)`,
     [itemIds], c);
   return new Map(rows.map((r) => [r.id, r.route]));
 }
@@ -32,7 +34,7 @@ function nextStage(ch: Role[], aboveRank: number): Role | null {
   return ch.find((s) => (RANK[s] ?? 0) > aboveRank) ?? null;
 }
 
-async function loadIndent(id: number, user: AuthUser, c?: PoolClient) {
+export async function loadIndent(id: number, user: AuthUser, c?: PoolClient) {
   const ind = await one<any>('SELECT * FROM indents WHERE id=$1' + (c ? ' FOR UPDATE' : ''), [id], c);
   if (!ind) throw notFound('Indent');
   if (!canAccessSite(user, ind.site_id)) throw forbidden('You are not assigned to this site');
@@ -46,6 +48,7 @@ r.get('/indents', async (req, res) => {
   else if (st === 'CLOSED') w.add(`i.status IN ('FULFILLED','CLOSED','REJECTED','CANCELLED')`);
   else if (st === 'TO_FULFIL') w.add(`i.status IN ('APPROVED','PARTIAL')`);
   else if (st) w.add('i.status = ?', st);
+  if (req.query.kind) w.add('i.kind = ?', String(req.query.kind));
   if (req.query.route) w.add('i.route = ?', String(req.query.route));
   if (req.query.from) w.add('i.indent_date >= ?', date(req.query.from));
   if (req.query.to) w.add('i.indent_date <= ?', date(req.query.to));
@@ -70,20 +73,22 @@ r.get('/indents', async (req, res) => {
 r.get('/indents/:id', async (req, res) => {
   const ind = await loadIndent(Number(req.params.id), req.user);
   const [head] = await q(
-    `SELECT i.*, s.name site_name, s.client_id, c.name client_name, u.name created_by_name FROM indents i
-     JOIN sites s ON s.id=i.site_id JOIN clients c ON c.id=s.client_id LEFT JOIN users u ON u.id=i.created_by WHERE i.id=$1`, [ind.id]);
+    `SELECT i.*, s.code site_code, s.name site_name, s.client_id, c.name client_name, u.name created_by_name,
+            v.name vendor_name, v.phone vendor_phone, v.address vendor_address FROM indents i
+     JOIN sites s ON s.id=i.site_id JOIN clients c ON c.id=s.client_id LEFT JOIN vendors v ON v.id=i.vendor_id LEFT JOIN users u ON u.id=i.created_by WHERE i.id=$1`, [ind.id]);
   const [ls, approvals, dispatches, lps, pos] = await Promise.all([
-    q(`SELECT l.*, it.code item_code, it.name item_name, it.uom, it.category, it.min_order_qty,
+    q(`SELECT l.*, it.code item_code, it.name item_name, it.uom, it.category, it.min_order_qty, it.is_milk,
+              (SELECT rate FROM vendor_item_rates vr WHERE vr.vendor_id=$3 AND vr.item_id=l.item_id AND vr.effective_from<=$4 ORDER BY vr.effective_from DESC LIMIT 1) vendor_rate,
               COALESCE((SELECT SUM(qty) FROM stock_ledger x WHERE x.site_id=$2 AND x.item_id=l.item_id),0) site_stock,
               COALESCE((SELECT SUM(qty) FROM stock_ledger x WHERE x.warehouse_id IS NOT NULL AND x.item_id=l.item_id),0) wh_stock
-       FROM indent_lines l JOIN items it ON it.id=l.item_id WHERE l.indent_id=$1 ORDER BY it.category, it.name`, [ind.id, ind.site_id]),
+       FROM indent_lines l JOIN items it ON it.id=l.item_id WHERE l.indent_id=$1 ORDER BY it.category, it.name`, [ind.id, ind.site_id, ind.vendor_id, today()]),
     q(`SELECT a.*, u.name user_name FROM indent_approvals a LEFT JOIN users u ON u.id=a.user_id WHERE indent_id=$1 ORDER BY acted_at`, [ind.id]),
     q(`SELECT id, dispatch_no, dispatch_date, status FROM dispatches WHERE indent_id=$1 ORDER BY id`, [ind.id]),
     q(`SELECT id, lp_no, purchase_date FROM local_purchases WHERE indent_id=$1 ORDER BY id`, [ind.id]),
     q(`SELECT id, po_no, po_date, status FROM purchase_orders WHERE indent_id=$1 ORDER BY id`, [ind.id]),
   ]);
-  const ch = await chainFor(ind.route);
-  const receipts = await q(`SELECT r.id, r.receipt_no, r.receipt_date, v.name vendor_name FROM site_receipts r JOIN vendors v ON v.id=r.vendor_id
+  const ch = await chainFor(ind);
+  const receipts = await q(`SELECT r.id, r.receipt_no, r.receipt_date, v.name vendor_name, ARRAY(SELECT p.id FROM grn_photos p WHERE p.site_receipt_id=r.id ORDER BY p.id) photos FROM site_receipts r JOIN vendors v ON v.id=r.vendor_id
                              WHERE r.indent_id=$1 ORDER BY r.id`, [ind.id]);
   const open = ['APPROVED', 'PARTIAL'].includes(ind.status);
   const canApprove = ind.status === 'PENDING' && (req.user.role === 'ADMIN' || req.user.role === ind.current_stage);
@@ -103,11 +108,20 @@ async function validateIndentLines(c: PoolClient, ls: any[]) {
   }
 }
 
-async function submitIndent(c: PoolClient, ind: any, user: AuthUser) {
-  const ch = await chainFor(ind.route);
-  const stage = nextStage(ch, RANK[user.role] ?? 0);
+export async function submitIndent(c: PoolClient, ind: any, user: AuthUser) {
+  const ch = await chainFor(ind);
+  // milk always goes to the Ops Head, even when someone senior in another department raises it
+  const stage = ind.kind === 'MILK' ? (['OPS_HEAD', 'ADMIN'].includes(user.role) ? null : 'OPS_HEAD') : nextStage(ch, RANK[user.role] ?? 0);
   await c.query(`UPDATE indents SET status=$2, current_stage=$3 WHERE id=$1`, [ind.id, stage ? 'PENDING' : 'APPROVED', stage]);
   await c.query(`INSERT INTO indent_approvals(indent_id,stage,action,user_id) VALUES ($1,$2,'SUBMIT',$3)`, [ind.id, user.role, user.id]);
+}
+
+/** The vendor for milk raised from the planner, when exactly one is mapped to every product; otherwise left to choose */
+async function onlyVendorFor(c: PoolClient, itemIds: number[]): Promise<number | null> {
+  const rows = await q<{ id: number }>(
+    `SELECT v.id FROM vendors v JOIN vendor_items vi ON vi.vendor_id=v.id WHERE v.active AND vi.item_id = ANY($1) GROUP BY v.id HAVING COUNT(*) = $2`,
+    [itemIds, itemIds.length], c);
+  return rows.length === 1 ? rows[0].id : null;
 }
 
 r.post('/indents', need('indents'), async (req, res) => {
@@ -126,13 +140,15 @@ r.post('/indents', need('indents'), async (req, res) => {
       groups.set(route, [...(groups.get(route) ?? []), l]);
     }
     const out: { id: number; indent_no: string; route: string }[] = [];
-    for (const route of ['WAREHOUSE', 'DIRECT']) {
+    for (const route of ['WAREHOUSE', 'DIRECT', 'MILK']) {
       const group = groups.get(route);
       if (!group) continue;
-      const no = await nextDocNo('IND', c);
+      const milk = route === 'MILK';
+      const no = await nextDocNo(milk ? 'MILK' : 'IND', c);
       const ind = await one<any>(
-        `INSERT INTO indents(indent_no,site_id,required_date,priority,notes,created_by,route) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-        [no, siteId, reqDate, req.body.priority ?? 'NORMAL', req.body.notes ?? null, req.user.id, route], c);
+        `INSERT INTO indents(indent_no,site_id,required_date,priority,notes,created_by,route,kind,vendor_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+        [no, siteId, reqDate, req.body.priority ?? 'NORMAL', req.body.notes ?? null, req.user.id, milk ? 'DIRECT' : route, milk ? 'MILK' : 'GENERAL',
+          milk ? await onlyVendorFor(c, group.map((l) => Number(l.item_id))) : null], c);
       for (const l of group) {
         const stock = await stockQty(c, { site_id: siteId }, l.item_id);
         await c.query(`INSERT INTO indent_lines(indent_id,item_id,qty_requested,stock_at_request,remarks) VALUES ($1,$2,$3,$4,$5)`,
@@ -150,12 +166,15 @@ r.put('/indents/:id', async (req, res) => {
   await tx(async (c) => {
     const ind = await loadIndent(Number(req.params.id), req.user, c);
     if (ind.status !== 'DRAFT') throw bad('Only draft indents can be edited');
+    if (ind.kind === 'MILK') throw bad('Edit this on the Milk indent page');
     const reqDate = must(date(req.body.required_date), 'Required date');
     if (reqDate < today()) throw bad('Required date cannot be in the past');
     const ls = lines<any>(req.body.lines);
     await validateIndentLines(c, ls);
     const routes = await itemRoutes(c, ls.map((l) => Number(l.item_id)));
-    if (ls.some((l) => (routes.get(Number(l.item_id)) ?? 'WAREHOUSE') !== ind.route))
+    const before = new Set((await q<{ item_id: number }>('SELECT item_id FROM indent_lines WHERE indent_id=$1', [ind.id], c)).map((x) => x.item_id));
+    if (ls.some((l) => routes.get(Number(l.item_id)) === 'MILK' && !before.has(Number(l.item_id)))) throw bad('Raise milk on the Milk indent page');
+    if (ls.some((l) => !before.has(Number(l.item_id)) && (routes.get(Number(l.item_id)) ?? 'WAREHOUSE') !== ind.route))
       throw bad(ind.route === 'DIRECT'
         ? 'This indent is for items supplied direct from the vendor. Raise warehouse items on a separate indent.'
         : 'This indent is for warehouse items. Raise direct-supply items (such as milk) on a separate indent.');
@@ -184,6 +203,9 @@ r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
     if (!['APPROVED', 'PARTIAL'].includes(ind.status)) throw bad('This indent is not approved for receiving yet');
     const vendor = await one<{ payment_terms_days: number }>('SELECT payment_terms_days FROM vendors WHERE id=$1', [vendorId], c);
     if (!vendor) throw bad('Unknown vendor');
+    if (vendorId !== ind.vendor_id)
+      await assertVendorSupplies(c, vendorId, (await q<{ item_id: number }>('SELECT item_id FROM indent_lines WHERE indent_id=$1 AND id = ANY($2)',
+        [ind.id, ls.filter((l) => Number(l.qty)).map((l) => Number(l.indent_line_id))], c)).map((x) => x.item_id));
     const no = await nextDocNo('SGRN', c);
     const sr = await one<{ id: number }>(
       `INSERT INTO site_receipts(receipt_no,receipt_date,indent_id,site_id,vendor_id,bill_no,notes,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
@@ -215,6 +237,7 @@ r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
       [req.body.bill_no || no, vendorId, day, addDays(day, vendor.payment_terms_days ?? 30), sr!.id, total, Math.round(tax * 100) / 100], c);
     for (const b of billLines)
       await c.query('INSERT INTO vendor_bill_lines(bill_id,item_id,qty,rate,amount) VALUES ($1,$2,$3,$4,$5)', [bill!.id, b.item_id, b.qty, b.rate, b.amount]);
+    await savePhotos(c, 'site_receipt_id', sr!.id, req.body.photos, req.user.id);
     await refreshIndent(c, ind.id);
     return { id: sr!.id, receipt_no: no };
   });
@@ -232,6 +255,13 @@ r.get('/site-receipts/:id', async (req, res) => {
   const ls = await q(`SELECT l.*, i.code item_code, i.name item_name, i.uom FROM site_receipt_lines l JOIN items i ON i.id=l.item_id
                       WHERE l.receipt_id=$1 ORDER BY l.id`, [sr.id]);
   res.json({ ...sr, lines: ls });
+});
+
+r.get('/site-receipts/:id/photos/:photoId', async (req, res) => {
+  const sr = await one<any>('SELECT id, site_id FROM site_receipts WHERE id=$1', [req.params.id]);
+  if (!sr) throw notFound('Site GRN');
+  assertSite(req.user, sr.site_id);
+  await sendPhoto(res, 'site_receipt_id', sr.id, req.params.photoId);
 });
 
 r.post('/indents/:id/:action', async (req, res) => {
@@ -269,7 +299,7 @@ r.post('/indents/:id/:action', async (req, res) => {
           if (Number(l.qty_approved) < 0) throw bad('Approved quantity cannot be negative');
           await c.query('UPDATE indent_lines SET qty_approved=$3 WHERE id=$1 AND indent_id=$2', [l.id, ind.id, l.qty_approved]);
         }
-        const ch = await chainFor(ind.route);
+        const ch = await chainFor(ind);
         const stage = nextStage(ch, RANK[ind.current_stage] ?? 0);
         await c.query(`UPDATE indents SET status=$2, current_stage=$3 WHERE id=$1`, [ind.id, stage ? 'PENDING' : 'APPROVED', stage]);
         await log('APPROVE', ind.current_stage);
@@ -330,7 +360,7 @@ r.get('/purchase-orders/:id', async (req, res) => {
   if (!head) throw notFound('Purchase order');
   const [ls, grns] = await Promise.all([
     q(`SELECT l.*, i.code item_code, i.name item_name, i.uom FROM po_lines l JOIN items i ON i.id=l.item_id WHERE po_id=$1 ORDER BY l.id`, [req.params.id]),
-    q(`SELECT g.*, u.name created_by_name,
+    q(`SELECT g.*, u.name created_by_name, ARRAY(SELECT p.id FROM grn_photos p WHERE p.grn_id=g.id ORDER BY p.id) photos,
           (SELECT json_agg(json_build_object('item_name', i.name, 'qty_received', gl.qty_received, 'qty_rejected', gl.qty_rejected, 'rate', gl.rate))
            FROM grn_lines gl JOIN items i ON i.id=gl.item_id WHERE gl.grn_id=g.id) lines
        FROM grns g LEFT JOIN users u ON u.id=g.created_by WHERE po_id=$1 ORDER BY g.id`, [req.params.id]),
@@ -352,6 +382,13 @@ r.get('/grns/:id', async (req, res) => {
   res.json({ ...g, lines: ls });
 });
 
+r.get('/grns/:id/photos/:photoId', async (req, res) => {
+  const g = await one<any>('SELECT g.id, p.site_id, p.vendor_id FROM grns g JOIN purchase_orders p ON p.id=g.po_id WHERE g.id=$1', [req.params.id]);
+  if (!g || (req.user.role === 'VENDOR' && g.vendor_id !== req.user.vendor_id)) throw notFound('GRN');
+  if (g.site_id) assertSite(req.user, g.site_id);
+  await sendPhoto(res, 'grn_id', g.id, req.params.photoId);
+});
+
 /** Price + MOQ hints for building a PO */
 r.get('/purchase-orders-helper/rates', async (req, res) => {
   const vendorId = must(num(req.query.vendor_id), 'vendor_id');
@@ -369,6 +406,7 @@ r.post('/purchase-orders', need('purchase_orders'), async (req, res) => {
   const ls = lines<any>(req.body.lines);
   const poDate = date(req.body.po_date) ?? today();
   const result = await tx(async (c) => {
+    await assertVendorSupplies(c, vendorId, ls.map((l) => Number(l.item_id)).filter(Boolean));
     const warnings: string[] = [];
     const prepared = [];
     for (const l of ls) {
@@ -471,6 +509,7 @@ r.post('/purchase-orders/:id/grn', need('grn'), async (req, res) => {
       [req.body.vendor_invoice_no || no, po.vendor_id, grnDate, addDays(grnDate, v?.payment_terms_days ?? 30), g.id, amount, Math.round(tax * 100) / 100], c);
     for (const b of billLines)
       await c.query('INSERT INTO vendor_bill_lines(bill_id,item_id,qty,rate,amount) VALUES ($1,$2,$3,$4,$5)', [bill.id, b.item_id, b.qty, b.rate, b.amount]);
+    await savePhotos(c, 'grn_id', g.id, req.body.photos, req.user.id);
     if (po.indent_id) await refreshIndent(c, po.indent_id);
     return { id: g.id, grn_no: no, bill_id: bill.id };
   });
@@ -508,6 +547,7 @@ r.post('/local-purchases', need('local_purchases'), async (req, res) => {
   const ls = lines<any>(req.body.lines);
   const mode = req.body.payment_mode ?? 'CASH';
   const id = await tx(async (c) => {
+    await assertVendorSupplies(c, vendorId, ls.map((l) => Number(l.item_id)).filter(Boolean));
     const no = await nextDocNo('LP', c);
     const indentId = num(req.body.indent_id) ?? null;
     const lp = await one<any>(
@@ -569,7 +609,14 @@ r.get('/dispatches/:id', async (req, res) => {
   assertSite(req.user, d.site_id);
   const ls = await q(`SELECT l.*, i.code item_code, i.name item_name, i.uom FROM dispatch_lines l JOIN items i ON i.id=l.item_id
                       WHERE dispatch_id=$1 ORDER BY l.id`, [d.id]);
-  res.json({ ...d, lines: ls });
+  res.json({ ...d, lines: ls, photos: await photoIds('dispatch_id', d.id) });
+});
+
+r.get('/dispatches/:id/photos/:photoId', async (req, res) => {
+  const d = await one<any>('SELECT id, site_id FROM dispatches WHERE id=$1', [req.params.id]);
+  if (!d) throw notFound('Dispatch');
+  assertSite(req.user, d.site_id);
+  await sendPhoto(res, 'dispatch_id', d.id, req.params.photoId);
 });
 
 /** A delivery challan is raised against an approved warehouse indent (partial quantities allowed) and waits for the SCM Manager */
@@ -685,6 +732,7 @@ r.post('/dispatches/:id/receive', need('dispatch_receive'), async (req, res) => 
       }
     }
     await c.query(`UPDATE dispatches SET status='RECEIVED', received_date=$2, received_by=$3 WHERE id=$1`, [d.id, recvDate, req.user.id]);
+    await savePhotos(c, 'dispatch_id', d.id, req.body.photos, req.user.id);
     let invoiceId: number | null = null;
     const amount = invLines.reduce((s, x) => s + x.amount, 0);
     if (amount > 0) {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../lib/api';
-import { useSite, useUnsavedWarning } from '../lib/hooks';
+import { useLookups, useSite, useUnsavedWarning } from '../lib/hooks';
 import { addDays, today } from '../lib/format';
 import { Card, ErrorBox, PageHeader, useToast } from '../components/ui';
 import { Field, Input } from '../components/Form';
@@ -44,7 +44,10 @@ export default function IndentForm() {
       .catch(() => setStock({}));
   }, [siteId, reqDate]);
 
-  const shortfalls = Object.values(stock).filter((r: any) => r.suggested_qty > 0);
+  // milk is ordered on its own page
+  const lk = useLookups();
+  const milk = new Set((lk?.items ?? []).filter((i) => i.is_milk).map((i) => i.id));
+  const shortfalls = Object.values(stock).filter((r: any) => r.suggested_qty > 0 && !milk.has(r.item_id));
   const addAllSuggested = () => {
     const blank = shortfalls.filter((r: any) => !lines.some((l) => l.item_id === String(r.item_id) && Number(l.qty) > 0));
     const kept = lines.filter((l) => !blank.some((r: any) => String(r.item_id) === l.item_id));
@@ -98,7 +101,8 @@ export default function IndentForm() {
               <span className="muted small">Based on recent use and current stock</span>
             </div>
           )}
-          <ItemSheet lines={lines} onChange={setLines}
+          {milk.size > 0 && <div className="muted small">Milk is ordered separately: <Link to="/milk/new">New milk indent</Link></div>}
+          <ItemSheet lines={lines} onChange={setLines} allow={(i) => !i.is_milk}
             suggested={Object.fromEntries(Object.values(stock).map((s: any) => [s.item_id, s.suggested_qty]))}
             info={(itemId) => {
               const s = stock[itemId];

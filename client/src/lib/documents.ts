@@ -1,6 +1,6 @@
 /** PDF layouts for purchase orders, GRNs, delivery challans, site GRNs and invoices */
 import { amt, downloadPdf, qtyText } from './pdf';
-import { fmtDate } from './format';
+import { fmtDate, litres, milkTotals } from './format';
 
 const lineTax = (qty: number, rate: number, gst: number) => (qty * rate * (gst || 0)) / 100;
 
@@ -68,6 +68,36 @@ export function siteGrnPdf(r: any) {
     rows: r.lines.map((l: any, i: number) => [i + 1, l.item_name, qtyText(l.qty, l.uom), amt(l.rate), amt(l.qty * l.rate)]),
     totals: [['Total', amt(total)]],
     notes: r.notes, signatures: ['Received by', 'Supervisor'], filename: `${r.receipt_no}.pdf`,
+  });
+}
+
+/** Approved milk indents as one list: a row per site, with the litres of each milk added up at the end */
+export function milkListPdf(list: any[]) {
+  const rows = [...list].sort((a, b) => String(a.required_date).localeCompare(b.required_date) || String(a.vendor_name ?? '').localeCompare(b.vendor_name ?? '') || String(a.site_code).localeCompare(b.site_code));
+  const uniq = (f: (r: any) => any) => [...new Set(rows.map(f).filter(Boolean))] as string[];
+  const days = uniq((r) => r.required_date);
+  const oneVendor = uniq((r) => r.vendor_id ?? 'none').length === 1 && rows[0].vendor_name ? rows[0] : null;
+  const dayText = days.length === 1 ? fmtDate(days[0]) : `${fmtDate(days[0])} to ${fmtDate(days[days.length - 1])}`;
+  const no = rows.length === 1 ? rows[0].indent_no : `MILK-LIST-${days[0]}`;
+  return downloadPdf({
+    title: rows.length === 1 ? 'MILK INDENT' : 'MILK INDENT LIST', number: no, date: fmtDate(new Date().toLocaleDateString('en-CA')),
+    parties: [
+      { label: 'Vendor', lines: oneVendor ? [oneVendor.vendor_name, oneVendor.vendor_address, oneVendor.vendor_phone && `Ph: ${oneVendor.vendor_phone}`] : ['All vendors'] },
+      { label: 'Needed on', lines: [dayText, `${uniq((r) => r.site_id).length} site(s), ${rows.length} indent(s)`] },
+    ],
+    meta: [['Approved by', uniq((r) => r.approved_by_name).join(', ')]],
+    columns: [{ header: '#' }, ...(days.length > 1 ? [{ header: 'Needed on' }] : []), { header: 'Indent' }, { header: 'Site' }, ...(oneVendor ? [] : [{ header: 'Vendor' }]),
+      { header: 'Milk' }, { header: 'Quantity', align: 'right' as const, nowrap: true }, { header: 'Total', align: 'right' as const, nowrap: true }],
+    // one row per milk, so a long name that wraps stays beside its own quantity
+    rows: rows.flatMap((r, i) => {
+      const ls = (r.lines ?? []).filter((l: any) => Number(l.qty) > 0);
+      const head = [i + 1, ...(days.length > 1 ? [fmtDate(r.required_date)] : []), r.indent_no, [r.site_code, r.site_name, r.client_name].filter(Boolean).join(' - ') + (r.notes ? `\nNote: ${r.notes}` : ''),
+        ...(oneVendor ? [] : [r.vendor_name ?? 'Not chosen'])];
+      return (ls.length ? ls : [{ item_name: 'None', qty: 0 }]).map((l: any, k: number) =>
+        [...(k ? head.map(() => '') : head), l.item_name, litres(l.qty), k ? '' : litres(r.total_qty)]);
+    }),
+    totals: [...milkTotals(rows).filter(([, v]) => v > 0).map(([name, v]): [string, string] => [name, litres(v)]), ['Total milk', litres(rows.reduce((a, r) => a + Number(r.total_qty ?? 0), 0))]],
+    signatures: ['Prepared by', 'Approved by (Ops Head)', 'Received by (vendor)'], filename: `${no}.pdf`,
   });
 }
 

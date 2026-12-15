@@ -221,7 +221,10 @@ r.get('/alerts', async (req, res) => {
     if (u.role === 'WAREHOUSE_EXEC') w.add(`i.status IN ('APPROVED','PARTIAL') AND i.route='WAREHOUSE'`);
     else if (u.role === 'ADMIN') w.add(`i.status='PENDING'`);
     else w.add(`i.status='PENDING' AND i.current_stage = ?`, u.role);
-    const n = await one<any>(`SELECT COUNT(*)::int n FROM indents i JOIN sites s ON s.id=i.site_id ${w.sql}`, w.params);
+    const n = await one<any>(`SELECT COUNT(*) FILTER (WHERE i.kind<>'MILK')::int n, COUNT(*) FILTER (WHERE i.kind='MILK')::int milk
+                              FROM indents i JOIN sites s ON s.id=i.site_id ${w.sql}`, w.params);
+    if (n.milk) alerts.unshift({ type: 'ACTION', severity: 'high', title: `${n.milk} milk indent${n.milk > 1 ? 's' : ''} to approve`,
+      detail: 'Approve them together and download the list as a PDF', link: '/milk?status=PENDING' });
     if (n.n) alerts.unshift({ type: 'ACTION', severity: 'high', title: `${n.n} indent${n.n > 1 ? 's' : ''} need your action`,
       detail: u.role === 'WAREHOUSE_EXEC' ? 'Approved indents waiting for a delivery challan' : 'Waiting for your approval', link: '/indents?awaiting_me=true' });
   }
@@ -253,6 +256,9 @@ interface ReportDef {
   itemCol?: string;
   vendorCol?: string;
   categoryCol?: string;
+  /** milk reports also have their own page */
+  group?: 'milk';
+  defaultGroup?: string;
 }
 
 const SITE_DIMS = `rg.name region, c.name client, s.name site`;
@@ -389,10 +395,88 @@ const REPORTS: Record<string, ReportDef> = {
     measures: { marked: 'COUNT(*)', present_days: 'SUM(present_days)', absent_days: 'SUM(absent_days)', leave_days: 'SUM(leave_days)',
       attendance_pct: 'ROUND(100*SUM(present_days)/NULLIF(COUNT(*),0),1)' },
   },
+  milk_consumption: {
+    label: 'Milk: daily consumption', group: 'milk',
+    sql: `SELECT x.entry_date d, ${SITE_DIMS}, i.name item, i.uom, x.qty_used, x.qty_wasted,
+                 x.qty_used * COALESCE(lr.rate, i.std_purchase_rate) used_value, x.qty_wasted * COALESCE(lr.rate, i.std_purchase_rate) wasted_value
+          FROM consumption x ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=x.item_id
+          LEFT JOIN LATERAL (SELECT rate FROM stock_ledger l WHERE l.ref_type='CONSUMPTION' AND l.ref_id=x.id LIMIT 1) lr ON TRUE {where} AND i.is_milk`,
+    dateCol: 'x.entry_date', siteAlias: 's', itemCol: 'i.id',
+    dims: ['d', 'month', 'region', 'client', 'site', 'item'],
+    measures: { litres_used: 'SUM(qty_used)', litres_wasted: 'SUM(qty_wasted)', used_value: 'SUM(used_value)', wasted_value: 'SUM(wasted_value)',
+      wastage_pct: 'ROUND(100*SUM(qty_wasted)/NULLIF(SUM(qty_used)+SUM(qty_wasted),0),2)' },
+  },
+  milk_indents: {
+    label: 'Milk: ordered vs delivered', group: 'milk',
+    sql: `SELECT x.required_date d, ${SITE_DIMS}, COALESCE(v.name, 'Not chosen') vendor, i.name item, i.uom, x.status::text status, x.id indent_id,
+                 l.qty_requested, COALESCE(l.qty_approved,l.qty_requested) qty_approved, l.qty_fulfilled,
+                 CASE WHEN x.status IN ('PENDING','APPROVED','PARTIAL') THEN GREATEST(COALESCE(l.qty_approved,l.qty_requested)-l.qty_fulfilled,0) ELSE 0 END qty_pending
+          FROM indents x JOIN indent_lines l ON l.indent_id=x.id ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=l.item_id
+          LEFT JOIN vendors v ON v.id=x.vendor_id {where} AND i.is_milk AND x.status NOT IN ('DRAFT','CANCELLED','REJECTED')`,
+    dateCol: 'x.required_date', siteAlias: 's', itemCol: 'i.id', vendorCol: 'x.vendor_id',
+    dims: ['d', 'month', 'region', 'client', 'site', 'vendor', 'item', 'status'],
+    measures: { indents: 'COUNT(DISTINCT indent_id)', litres_ordered: 'SUM(qty_requested)', litres_approved: 'SUM(qty_approved)',
+      litres_delivered: 'SUM(qty_fulfilled)', litres_pending: 'SUM(qty_pending)',
+      delivered_pct: 'ROUND(100*SUM(LEAST(qty_fulfilled,qty_approved))/NULLIF(SUM(qty_approved),0),1)' },
+  },
+  milk_purchases: {
+    label: 'Milk: purchases by vendor', group: 'milk',
+    sql: `SELECT x.d, COALESCE(rg.name, 'Warehouse') region, COALESCE(c.name, 'Warehouse') client, COALESCE(s.name, 'Warehouse') site,
+                 v.name vendor, i.name item, i.uom, x.status, x.doc, x.qty, x.qty*x.rate amount
+          FROM (
+            SELECT sr.receipt_date d, sr.site_id, sr.vendor_id, l.item_id, l.qty, l.rate, 'Site GRN' status, 'S' || sr.id doc
+              FROM site_receipts sr JOIN site_receipt_lines l ON l.receipt_id=sr.id
+            UNION ALL
+            SELECT g.grn_date, p.site_id, p.vendor_id, l.item_id, l.qty_received, l.rate, 'PO GRN', 'G' || g.id
+              FROM grns g JOIN grn_lines l ON l.grn_id=g.id JOIN purchase_orders p ON p.id=g.po_id
+            UNION ALL
+            SELECT lp.purchase_date, lp.site_id, lp.vendor_id, l.item_id, l.qty, l.rate, 'Local purchase', 'L' || lp.id
+              FROM local_purchases lp JOIN local_purchase_lines l ON l.lp_id=lp.id
+          ) x JOIN items i ON i.id=x.item_id JOIN vendors v ON v.id=x.vendor_id
+          LEFT JOIN sites s ON s.id=x.site_id LEFT JOIN clients c ON c.id=s.client_id LEFT JOIN regions rg ON rg.id=s.region_id {where} AND i.is_milk`,
+    dateCol: 'x.d', siteAlias: 's', itemCol: 'i.id', vendorCol: 'x.vendor_id',
+    dims: ['d', 'month', 'vendor', 'item', 'region', 'client', 'site', 'status'],
+    measures: { deliveries: 'COUNT(DISTINCT doc)', litres_bought: 'SUM(qty)', amount: 'SUM(amount)', avg_rate: 'ROUND(SUM(amount)/NULLIF(SUM(qty),0),2)' },
+  },
+  milk_stock: {
+    label: 'Milk: daily stock movement', group: 'milk',
+    sql: `SELECT x.txn_date d, ${SITE_DIMS}, i.name item, i.uom, x.qty, x.txn_type
+          FROM stock_ledger x ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=x.item_id {where} AND i.is_milk`,
+    dateCol: 'x.txn_date', siteAlias: 's', itemCol: 'i.id',
+    dims: ['d', 'month', 'region', 'client', 'site', 'item'],
+    measures: { litres_in: `COALESCE(SUM(qty) FILTER (WHERE qty>0 AND txn_type<>'ADJUSTMENT'),0)`, litres_used: `COALESCE(-SUM(qty) FILTER (WHERE txn_type='CONSUMPTION'),0)`,
+      litres_wasted: `COALESCE(-SUM(qty) FILTER (WHERE txn_type='WASTAGE'),0)`,
+      litres_transferred_out: `COALESCE(-SUM(qty) FILTER (WHERE qty<0 AND txn_type NOT IN ('CONSUMPTION','WASTAGE','ADJUSTMENT')),0)`,
+      litres_count_adjustment: `COALESCE(SUM(qty) FILTER (WHERE txn_type='ADJUSTMENT'),0)`, litres_net_change: 'SUM(qty)' },
+  },
+  milk_payables: {
+    label: 'Milk: vendor bills and balance due', group: 'milk',
+    // each milk line carries its share of the bill's GST and of what has been paid
+    sql: `SELECT b.bill_date d, v.name vendor, i.name item, i.uom, b.status::text status, b.id bill_id, l.qty, z.gross billed, z.gross*z.share paid,
+                 z.gross*(1-z.share) balance, CASE WHEN b.status<>'PAID' AND b.due_date<CURRENT_DATE THEN z.gross*(1-z.share) ELSE 0 END overdue
+          FROM v_vendor_bill_status b JOIN vendor_bill_lines l ON l.bill_id=b.id JOIN vendors v ON v.id=b.vendor_id JOIN items i ON i.id=l.item_id
+          CROSS JOIN LATERAL (SELECT l.amount*(1+COALESCE(b.tax_amount/NULLIF(b.amount,0),0)) gross, COALESCE(b.paid/NULLIF(b.amount+b.tax_amount,0),0) share) z {where} AND i.is_milk`,
+    dateCol: 'b.bill_date', itemCol: 'i.id', vendorCol: 'v.id', defaultGroup: 'vendor',
+    dims: ['d', 'month', 'vendor', 'item', 'status'],
+    measures: { bills: 'COUNT(DISTINCT bill_id)', litres: 'SUM(qty)', billed: 'ROUND(SUM(billed),2)', paid: 'ROUND(SUM(paid),2)', balance: 'ROUND(SUM(balance),2)', overdue: 'ROUND(SUM(overdue),2)' },
+  },
+  milk_payments: {
+    label: 'Milk: vendor payments made', group: 'milk',
+    sql: `SELECT p.pay_date d, v.name vendor, i.name item, i.uom, p.mode status, p.id payment_id, p.amount*l.amount/NULLIF(b.amount,0) paid
+          FROM vendor_payments p JOIN vendor_bills b ON b.id=p.bill_id JOIN vendor_bill_lines l ON l.bill_id=b.id
+          JOIN vendors v ON v.id=p.vendor_id JOIN items i ON i.id=l.item_id {where} AND i.is_milk`,
+    dateCol: 'p.pay_date', itemCol: 'i.id', vendorCol: 'v.id',
+    dims: ['d', 'month', 'vendor', 'item', 'status'],
+    measures: { payments: 'COUNT(DISTINCT payment_id)', amount_paid: 'ROUND(SUM(paid),2)' },
+  },
 };
 
-r.get('/reports', (_req, res) => {
-  res.json(Object.entries(REPORTS).map(([key, d]) => ({ key, label: d.label, dims: d.dims, measures: Object.keys(d.measures), dated: !!d.dateCol })));
+r.get('/reports', (req, res) => {
+  // reports without a site can only be run by people who see every site
+  res.json(Object.entries(REPORTS).filter(([, d]) => d.siteAlias || req.user.siteIds === null).map(([key, d]) => ({
+    key, label: d.label, group: d.group ?? 'general', default_group: d.defaultGroup ?? (d.group === 'milk' ? 'd' : undefined),
+    dims: d.dims, measures: Object.keys(d.measures), dated: !!d.dateCol,
+  })));
 });
 
 r.get('/reports/:key', async (req, res) => {

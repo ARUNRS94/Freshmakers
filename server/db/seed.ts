@@ -183,6 +183,8 @@ async function main() {
       rateRows.push([vi + 1, it.id, rate, it.d[6], day(-90)]);
     }));
     await ins(c, 'vendor_item_rates', ['vendor_id', 'item_id', 'rate', 'min_order_qty', 'effective_from'], rateRows);
+    await ins(c, 'vendor_items', ['vendor_id', 'item_id'], rateRows.map((x) => [x[0], x[1]]));
+    await c.query(`UPDATE items SET is_milk = TRUE WHERE code LIKE 'MILK%'`);
 
     // client specific selling rates
     const crate = new Map<string, number>();

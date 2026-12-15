@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useApi } from '../lib/hooks';
-import { fmtDate, fmtDateTime, qty, ROLE_LABEL } from '../lib/format';
+import { fmtDate, fmtDateTime, litres, qty as plainQty, ROLE_LABEL } from '../lib/format';
 import { Badge, Card, ErrorBox, PageHeader, Spinner, Stat, useToast } from '../components/ui';
 import { Modal } from '../components/Form';
 import { useAuth } from '../lib/auth';
-import { siteGrnPdf } from '../lib/documents';
+import { milkListPdf, siteGrnPdf } from '../lib/documents';
+import { LitreInput } from '../components/LitreInput';
+import { PhotoButton } from '../components/GrnPhotos';
 
 export default function IndentDetail() {
   const { id } = useParams();
@@ -39,6 +41,11 @@ export default function IndentDetail() {
     }
   };
 
+  const milk = d.kind === 'MILK';
+  // milk shows as litres and millilitres
+  const qty = (v: unknown, uom?: string) => (milk && v !== null && v !== undefined ? litres(v) : plainQty(v, uom));
+  const milkPdf = () => milkListPdf([{ ...d, approved_by_name: d.approvals.filter((a: any) => a.action === 'APPROVE').pop()?.user_name,
+    lines: d.lines.map((l: any) => ({ ...l, qty: l.qty_approved ?? l.qty_requested })), total_qty: d.lines.reduce((a: number, l: any) => a + Number(l.qty_approved ?? l.qty_requested), 0) }]);
   const stages: string[] = d.chain;
   const doneStages = new Set(d.approvals.filter((a: any) => a.action === 'APPROVE').map((a: any) => a.stage));
   const isOpen = ['APPROVED', 'PARTIAL'].includes(d.status);
@@ -46,10 +53,11 @@ export default function IndentDetail() {
 
   return (
     <>
-      <PageHeader back="/indents" title={<>{d.indent_no} <Badge>{d.status}</Badge> <Badge tone={d.route === 'DIRECT' ? 'teal' : 'blue'}>{d.route === 'DIRECT' ? 'Direct from vendor' : 'Via warehouse'}</Badge></>} subtitle={`${d.site_name} · ${d.client_name}`}
+      <PageHeader back={milk ? '/milk' : '/indents'} title={<>{d.indent_no} <Badge>{d.status}</Badge> <Badge tone={d.route === 'DIRECT' ? 'teal' : 'blue'}>{d.route === 'DIRECT' ? 'Direct from vendor' : 'Via warehouse'}</Badge></>} subtitle={`${d.site_name} · ${d.client_name}`}
         actions={<>
-          {d.status === 'DRAFT' && <Link className="btn btn-ghost" to={`/indents/${id}/edit`}>Edit</Link>}
+          {d.status === 'DRAFT' && <Link className="btn btn-ghost" to={`/${milk ? 'milk' : 'indents'}/${id}/edit`}>Edit</Link>}
           {d.status === 'DRAFT' && <button className="btn" disabled={busy} onClick={() => act('submit')}>Submit</button>}
+          {milk && ['APPROVED', 'PARTIAL', 'FULFILLED', 'CLOSED'].includes(d.status) && <button className="btn btn-ghost" onClick={milkPdf}>PDF</button>}
           {d.permissions.canReceive && <button className="btn" onClick={() => nav(`/indents/${id}/receive`)}>Record site GRN</button>}
           {d.permissions.canFulfil && <>
             <button className="btn" onClick={() => nav(`/dispatches/new?indent_id=${id}`)}>Create DC</button>
@@ -66,8 +74,8 @@ export default function IndentDetail() {
         <div className="stats">
           <Stat label="Required by">{fmtDate(d.required_date)}</Stat>
           <Stat label="Raised">{fmtDate(d.indent_date)} · {d.created_by_name}</Stat>
-          <Stat label="Priority"><Badge>{d.priority}</Badge></Stat>
-          <Stat label="Awaiting">{d.current_stage ? ROLE_LABEL[d.current_stage] : isOpen ? 'Supply Chain (fulfilment)' : '—'}</Stat>
+          {milk ? <Stat label="Vendor">{d.vendor_name ?? 'Not chosen'}</Stat> : <Stat label="Priority"><Badge>{d.priority}</Badge></Stat>}
+          <Stat label="Awaiting">{d.current_stage ? ROLE_LABEL[d.current_stage] : isOpen ? (milk ? 'Delivery (site GRN)' : 'Supply Chain (fulfilment)') : '—'}</Stat>
         </div>
         <div className="chain" style={{ marginTop: '1rem' }}>
           {stages.map((s, i) => (
@@ -77,7 +85,7 @@ export default function IndentDetail() {
             </span>
           ))}
           <span className="arrow">›</span>
-          <span className={`step ${['FULFILLED', 'CLOSED'].includes(d.status) ? 'done' : isOpen ? 'current' : ''}`}>SCM fulfilment</span>
+          <span className={`step ${['FULFILLED', 'CLOSED'].includes(d.status) ? 'done' : isOpen ? 'current' : ''}`}>{milk ? 'Site GRN' : 'SCM fulfilment'}</span>
         </div>
         {d.notes && <p className="muted" style={{ marginTop: '.75rem' }}>{d.notes}</p>}
       </Card>
@@ -87,7 +95,7 @@ export default function IndentDetail() {
           <table className="table">
             <thead>
               <tr><th>Item</th><th className="ta-right">Requested</th><th className="ta-right">Approved</th><th className="ta-right">Fulfilled</th>
-                <th className="ta-right">Site stock</th><th className="ta-right">Warehouse stock</th></tr>
+                <th className="ta-right">Site stock</th>{!milk && <th className="ta-right">Warehouse stock</th>}</tr>
             </thead>
             <tbody>
               {d.lines.map((l: any) => {
@@ -97,14 +105,16 @@ export default function IndentDetail() {
                     <td className="td-primary" data-label="Item">{l.item_name} <Badge>{l.category}</Badge></td>
                     <td className="ta-right" data-label="Requested">{qty(l.qty_requested, l.uom)}</td>
                     <td className="ta-right" data-label="Approved">
-                      {d.permissions.canApprove ? (
+                      {d.permissions.canApprove && milk ? (
+                        <LitreInput label={`Approve ${l.item_name}`} value={approved[l.id] ?? String(need)} onChange={(v) => setApproved({ ...approved, [l.id]: v || '0' })} />
+                      ) : d.permissions.canApprove ? (
                         <input className="input" style={{ maxWidth: 110 }} type="number" min="0" step="any" inputMode="decimal" aria-label={`Approve ${l.item_name}`}
                           value={approved[l.id] ?? String(need)} onChange={(e) => setApproved({ ...approved, [l.id]: e.target.value })} />
                       ) : qty(l.qty_approved ?? (['DRAFT', 'PENDING', 'REJECTED', 'CANCELLED'].includes(d.status) ? null : l.qty_requested), l.uom)}
                     </td>
                     <td className="ta-right" data-label="Fulfilled"><span className={l.qty_fulfilled >= need ? 'text-green' : ''}>{qty(l.qty_fulfilled, l.uom)}</span></td>
                     <td className="ta-right" data-label="Site stock">{qty(l.site_stock, l.uom)}</td>
-                    <td className={`ta-right ${l.wh_stock < need ? 'text-red' : ''}`} data-label="Warehouse stock">{l.category === 'STORE' ? 'Local buy' : qty(l.wh_stock, l.uom)}</td>
+                    {!milk && <td className={`ta-right ${l.wh_stock < need ? 'text-red' : ''}`} data-label="Warehouse stock">{l.category === 'STORE' ? 'Local buy' : qty(l.wh_stock, l.uom)}</td>}
                   </tr>
                 );
               })}
@@ -163,7 +173,7 @@ export default function IndentDetail() {
                     <td className="td-primary" data-label="GRN">{r.receipt_no}</td>
                     <td data-label="Date">{fmtDate(r.receipt_date)}</td>
                     <td data-label="Vendor">{r.vendor_name}</td>
-                    <td><button className="btn btn-ghost btn-sm" onClick={() => api(`/site-receipts/${r.id}`).then(siteGrnPdf)}>PDF</button></td>
+                    <td><PhotoButton base={`/site-receipts/${r.id}`} ids={r.photos} /> <button className="btn btn-ghost btn-sm" onClick={() => api(`/site-receipts/${r.id}`).then(siteGrnPdf)}>PDF</button></td>
                   </tr>
                 ))}
               </tbody>

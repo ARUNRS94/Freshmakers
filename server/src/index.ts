@@ -17,11 +17,12 @@ import analytics from './routes/analytics.js';
 import masterData from './routes/masterData.js';
 import admin from './routes/admin.js';
 import hierarchy from './routes/hierarchy.js';
+import milk from './routes/milk.js';
 
 const app = express();
 app.disable('x-powered-by');
 app.use(cors({ origin: process.env.CORS_ORIGIN?.split(',') ?? true }));
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '4mb' }));
 
 app.get('/api/health', async (_req, res) => {
   await pool.query('SELECT 1');
@@ -72,6 +73,7 @@ app.use('/api', admin);
 app.use('/api', hierarchy);
 app.use('/api', masters);
 app.use('/api', inventory);
+app.use('/api', milk);
 app.use('/api', operations);
 app.use('/api/finance', finance);
 app.use('/api', people);

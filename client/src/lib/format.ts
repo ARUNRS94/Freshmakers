@@ -6,6 +6,24 @@ export const money = (v: unknown, decimals = false) => (v === null || v === unde
 export const qty = (v: unknown, uom?: string) => (v === null || v === undefined || v === '' ? '—' : `${numf.format(Number(v))}${uom ? ' ' + uom : ''}`);
 export const num = (v: unknown) => (v === null || v === undefined || v === '' ? '—' : numf.format(Number(v)));
 
+/** Litres as people say them: 12.5 is "12 L 500 ml" */
+export function litres(v: unknown) {
+  const ml = Math.round(Number(v ?? 0) * 1000);
+  const a = Math.abs(ml);
+  const l = Math.floor(a / 1000);
+  return (ml < 0 ? '-' : '') + ([l ? `${l.toLocaleString('en-IN')} L` : '', a % 1000 ? `${a % 1000} ml` : ''].filter(Boolean).join(' ') || '0 L');
+}
+
+/** Litres of each milk across some indents, by name */
+export function milkTotals(indents: any[]): [string, number][] {
+  const m = new Map<string, number>();
+  for (const r of indents) for (const l of r.lines ?? []) m.set(l.item_name, (m.get(l.item_name) ?? 0) + Number(l.qty));
+  return [...m].sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+/** Whether a vendor can be asked for an item; a vendor with no products listed is not restricted */
+export const supplies = (v: { item_ids: number[] }, itemId: number) => !v.item_ids.length || v.item_ids.includes(itemId);
+
 /** Compact money for KPI tiles: ₹1.2 Cr, ₹4.5 L, ₹12.3 K */
 export function moneyShort(v: unknown) {
   const n = Number(v ?? 0);

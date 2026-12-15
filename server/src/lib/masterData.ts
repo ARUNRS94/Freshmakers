@@ -57,6 +57,9 @@ const PAYMENT_TERM: Ref = { table: 'payment_terms', match: ['name'], show: 'name
 const SITE: Ref = { table: 'sites', match: ['code'], show: 'code', noun: 'site' };
 const VENDOR: Ref = { table: 'vendors', match: ['code'], show: 'code', noun: 'vendor' };
 
+/** Units that count as litres, which milk products must use */
+export const isLitre = (uom: unknown) => /^(l|lt|ltr|ltrs|litre|litres|liter|liters)$/i.test(String(uom ?? ''));
+
 const ACTIVE: MasterField = { column: 'active', label: 'Active', type: 'bool', example: 'Yes' };
 
 export const MASTERS: MasterDef[] = [
@@ -165,8 +168,10 @@ export const MASTERS: MasterDef[] = [
       { column: 'std_purchase_rate', label: 'Standard Buy Rate', type: 'number', example: '420' },
       { column: 'std_sale_rate', label: 'Standard Sell Rate', type: 'number', example: '510' },
       { column: 'shelf_life_days', label: 'Shelf Life Days', type: 'int', example: '180' },
+      { column: 'is_milk', label: 'Milk Product', type: 'bool', example: 'No' },
       ACTIVE,
     ],
+    check: async (v, found) => ((v.is_milk ?? found?.is_milk) && !isLitre(v.uom ?? found?.uom) ? 'A milk product must use litres (LTR) as its unit' : undefined),
   },
   {
     key: 'vendors', label: 'Vendors', table: 'vendors', manage: '/masters/vendors',
@@ -185,6 +190,14 @@ export const MASTERS: MasterDef[] = [
       { column: 'lead_time_days', label: 'Lead Time Days', type: 'int', example: '2' },
       { column: 'bank_details', label: 'Bank Details', example: 'HDFC 00112233 IFSC HDFC0000123' },
       ACTIVE,
+    ],
+  },
+  {
+    key: 'vendor-products', label: 'Vendor products', table: 'vendor_items', manage: '/masters/vendors', pk: ['vendor_id', 'item_id'],
+    module: 'vendors', needs: ['Vendors', 'Items'],
+    fields: [
+      { column: 'vendor_id', label: 'Vendor Code', key: true, required: true, ref: VENDOR, example: 'V900' },
+      { column: 'item_id', label: 'Item Code', key: true, required: true, ref: ITEM, example: 'MILK' },
     ],
   },
   {

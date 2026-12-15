@@ -74,6 +74,16 @@ export async function vendorRate(db: Db, vendorId: number, itemId: number, onDat
   return r;
 }
 
+/** Refuses items a vendor is not mapped to. A vendor with no products listed is not restricted. */
+export async function assertVendorSupplies(db: Db, vendorId: number, itemIds: number[]) {
+  const wrong = await q<{ name: string; vendor: string }>(
+    `SELECT i.name, v.name vendor FROM items i JOIN vendors v ON v.id=$1
+     WHERE i.id = ANY($2) AND EXISTS (SELECT 1 FROM vendor_items WHERE vendor_id=$1)
+       AND NOT EXISTS (SELECT 1 FROM vendor_items vi WHERE vi.vendor_id=$1 AND vi.item_id=i.id) ORDER BY i.name`,
+    [vendorId, itemIds], db);
+  if (wrong.length) throw bad(`${wrong[0].vendor} does not supply ${wrong.map((x) => x.name).join(', ')}. Choose another vendor, or add the product to this vendor in Vendor master.`);
+}
+
 export async function clientRate(db: Db, clientId: number, itemId: number, onDate: string): Promise<number> {
   const r = await one<{ rate: number }>(
     `SELECT rate FROM client_item_rates WHERE client_id=$1 AND item_id=$2 AND effective_from<=$3

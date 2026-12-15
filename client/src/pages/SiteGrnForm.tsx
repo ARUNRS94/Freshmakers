@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useApi, useLookups, useUnsavedWarning } from '../lib/hooks';
-import { addDays, money, qty, today } from '../lib/format';
+import { addDays, litres, money, qty as plainQty, supplies, today } from '../lib/format';
 import { Card, ErrorBox, PageHeader, Spinner, useToast } from '../components/ui';
 import { Field, Input, Select } from '../components/Form';
 import { Seg } from '../components/QuickEntry';
+import { LitreInput } from '../components/LitreInput';
+import { PhotoInput } from '../components/GrnPhotos';
 
 /** Site GRN for an approved direct-from-vendor indent (e.g. milk): the vendor delivers straight to the site */
 export default function SiteGrnForm() {
@@ -18,17 +20,21 @@ export default function SiteGrnForm() {
   const [day, setDay] = useState(today());
   const [billNo, setBillNo] = useState('');
   const [vals, setVals] = useState<Record<number, { q: string; r: string }>>({});
+  const [photos, setPhotos] = useState<string[]>([]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const vendors = [...(lk?.vendors ?? [])].sort((a, b) => Number(a.vendor_type !== 'REGULAR') - Number(b.vendor_type !== 'REGULAR'));
-  const vendor = vendorId || String(vendors[0]?.id ?? '');
+  const milk = d?.kind === 'MILK';
+  const qty = (v: unknown, uom?: string) => (milk ? litres(v) : plainQty(v, uom));
+  // only vendors who supply something on this indent, plus the one it was ordered from
+  const vendors = (lk?.vendors ?? []).filter((v) => v.id === d?.vendor_id || (d?.lines ?? []).some((l: any) => supplies(v, l.item_id))).sort((a, b) => Number(a.vendor_type !== 'REGULAR') - Number(b.vendor_type !== 'REGULAR'));
+  const vendor = vendorId || String(d?.vendor_id ?? vendors[0]?.id ?? '');
 
   useEffect(() => {
     if (!d || !lk) return;
     setVals(Object.fromEntries(d.lines.map((l: any) => {
       const pending = Math.max(0, (l.qty_approved ?? l.qty_requested) - l.qty_fulfilled);
-      const std = lk.items.find((i) => i.id === l.item_id)?.std_purchase_rate ?? 0;
+      const std = l.vendor_rate ?? lk.items.find((i) => i.id === l.item_id)?.std_purchase_rate ?? 0;
       return [l.id, { q: pending ? String(Math.round(pending * 1000) / 1000) : '', r: String(std) }];
     })));
   }, [d, lk]);
@@ -45,7 +51,7 @@ export default function SiteGrnForm() {
     if (!entered) return setErr('Enter the quantity received for at least one item');
     setBusy(true);
     try {
-      const r = await api<{ receipt_no: string }>(`/indents/${id}/receive`, { body: { vendor_id: Number(vendor), receipt_date: day, bill_no: billNo,
+      const r = await api<{ receipt_no: string }>(`/indents/${id}/receive`, { body: { vendor_id: Number(vendor), receipt_date: day, bill_no: billNo, photos,
         lines: d.lines.filter((l: any) => Number(vals[l.id]?.q) > 0).map((l: any) => ({ indent_line_id: l.id, qty: Number(vals[l.id].q), rate: Number(vals[l.id].r || 0) })) } });
       toast(`${r.receipt_no} saved. Stock added to the site.`);
       nav(`/indents/${id}`);
@@ -71,9 +77,10 @@ export default function SiteGrnForm() {
             <Input type="date" max={today()} value={day} onChange={(e) => setDay(e.target.value)} aria-label="Receipt date" />
           </div>
           <Field label="Vendor bill / delivery note no."><Input value={billNo} onChange={(e) => setBillNo(e.target.value)} /></Field>
+          <PhotoInput value={photos} onChange={setPhotos} />
           <div className="dt-scroll">
             <table className="table">
-              <thead><tr><th>Item</th><th className="ta-right">Approved</th><th className="ta-right">Received so far</th><th>Received now</th><th>Rate (₹)</th><th className="ta-right">Amount</th></tr></thead>
+              <thead><tr><th>Item</th><th className="ta-right">Approved</th><th className="ta-right">Received so far</th><th>Received now</th><th>{milk ? 'Rate per litre (₹)' : 'Rate (₹)'}</th><th className="ta-right">Amount</th></tr></thead>
               <tbody>
                 {d.lines.map((l: any) => {
                   const v = vals[l.id] ?? { q: '', r: '' };
@@ -83,7 +90,7 @@ export default function SiteGrnForm() {
                       <td className="td-primary" data-label="Item">{l.item_name}</td>
                       <td className="ta-right" data-label="Approved">{qty(l.qty_approved ?? l.qty_requested, l.uom)}</td>
                       <td className="ta-right" data-label="Received so far">{qty(l.qty_fulfilled, l.uom)}</td>
-                      <td data-label="Received now"><input className="input" type="number" inputMode="decimal" min="0" step="any" value={v.q} onChange={(e) => up({ q: e.target.value })} aria-label={`${l.item_name} received`} /></td>
+                      <td data-label="Received now">{milk ? <LitreInput label={`${l.item_name} received`} value={v.q} onChange={(q) => up({ q })} /> : <input className="input" type="number" inputMode="decimal" min="0" step="any" value={v.q} onChange={(e) => up({ q: e.target.value })} aria-label={`${l.item_name} received`} />}</td>
                       <td data-label="Rate"><input className="input" type="number" inputMode="decimal" min="0" step="any" value={v.r} onChange={(e) => up({ r: e.target.value })} aria-label={`${l.item_name} rate`} /></td>
                       <td className="ta-right" data-label="Amount">{money(Number(v.q || 0) * Number(v.r || 0), true)}</td>
                     </tr>

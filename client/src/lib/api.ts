@@ -59,6 +59,15 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   return data as T;
 }
 
+/** A file from the API, such as a GRN photo */
+export async function apiBlob(path: string): Promise<Blob> {
+  const token = tokenStore.get();
+  const res = await fetch(`${BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }).catch(() => null);
+  if (!res) throw new ApiError(0, 'Cannot reach the server. Check your connection.');
+  if (!res.ok) throw new ApiError(res.status, 'The photo could not be loaded');
+  return res.blob();
+}
+
 /** Build a query string, dropping empty values */
 export function qs(params: Record<string, unknown>) {
   const p = new URLSearchParams();

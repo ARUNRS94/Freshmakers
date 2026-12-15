@@ -3,7 +3,7 @@ import { siteLabel } from '../lib/format';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError, qs } from '../lib/api';
 import { useLookups } from '../lib/hooks';
-import { addDays, money, today } from '../lib/format';
+import { addDays, money, supplies, today } from '../lib/format';
 import { Card, ErrorBox, PageHeader, useToast } from '../components/ui';
 import { Field, Input, Select, Warnings } from '../components/Form';
 import { LineItems, emptyLine, validLines, type Line } from '../components/LineItems';
@@ -73,7 +73,7 @@ export default function POForm() {
         <div className="stack">
           <ErrorBox>{err}</ErrorBox>
           <div className="form-grid">
-            <Field label="Vendor" required hint={v ? `Payment terms: ${v.payment_terms_days} days · lead time ${v.lead_time_days} days` : undefined}>
+            <Field label="Vendor" required hint={v ? `Payment terms: ${v.payment_terms_days} days · lead time ${v.lead_time_days} days${v.item_ids.length ? ` · supplies ${v.item_ids.length} product(s)` : ''}` : undefined}>
               <Select value={vendorId} onChange={(e) => setVendorId(e.target.value)} placeholder="Select vendor…" options={vendors.map((x) => ({ value: x.id, label: x.name }))} />
             </Field>
             <Field label="Deliver to" required>
@@ -88,7 +88,7 @@ export default function POForm() {
           </div>
           <h3>Items</h3>
           <LineItems lines={lines} onChange={(ls) => { setWarnings([]); setLines(ls.map((l) => (l.item_id && !l.rate && rates[Number(l.item_id)]?.rate ? { ...l, rate: String(rates[Number(l.item_id)].rate) } : l))); }}
-            withRate categories={['SUPPLY', 'MRP']}
+            withRate categories={['SUPPLY', 'MRP']} allow={v ? (itemId) => supplies(v, itemId) : undefined}
             rateHint={(id) => {
               const r = rates[id];
               if (!r) return undefined;

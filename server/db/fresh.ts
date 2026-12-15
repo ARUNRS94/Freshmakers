@@ -64,12 +64,15 @@ async function main() {
     // milk comes straight from the vendor to the site; coffee goes through the warehouse
     const milk = await id(c, `INSERT INTO items(code, name, category, category_id, uom, min_order_qty, reorder_level, wh_reorder_level, std_purchase_rate, std_sale_rate, gst_rate)
       VALUES ('MILK', 'Milk (Toned)', 'SUPPLY', $1, 'LTR', 10, 5, 0, 56, 68, 0)`, [dairyCat]);
+    await c.query('UPDATE items SET is_milk = TRUE WHERE id = $1', [milk]);
     const coffee = await id(c, `INSERT INTO items(code, name, category, category_id, uom, min_order_qty, reorder_level, wh_reorder_level, std_purchase_rate, std_sale_rate, gst_rate)
       VALUES ('COFFEE', 'Coffee Beans (Arabica)', 'SUPPLY', $1, 'KG', 2, 1, 10, 900, 1150, 5)`, [beverageCat]);
 
     const dairy = await id(c, `INSERT INTO vendors(code, name, vendor_type, payment_terms_days, lead_time_days) VALUES ('V001', 'Sample Supplier', 'REGULAR', 30, 2)`, []);
     await c.query(`INSERT INTO vendors(code, name, vendor_type, payment_terms_days, lead_time_days) VALUES ('V002', 'Local Market', 'LOCAL_MARKET', 0, 0)`);
     await c.query(`INSERT INTO vendor_item_rates(vendor_id, item_id, rate, effective_from) VALUES ($1, $2, 56, $4), ($1, $3, 900, $4)`, [dairy, milk, coffee, today]);
+
+    await c.query('INSERT INTO vendor_items(vendor_id, item_id) VALUES ($1, $2), ($1, $3)', [dairy, milk, coffee]);
 
     // the barista reports to the supervisor, who enters the team's attendance
     const manager = await id(c, `INSERT INTO employees(code, name, designation, joining_date, monthly_salary, room_rent) VALUES ('EMP0002', 'Sample Supervisor', 'Supervisor', $1, 30000, 0)`, [today]);

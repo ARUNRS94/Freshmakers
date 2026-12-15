@@ -12,10 +12,10 @@ export default function Indents() {
   const { allowed, isRole } = useAuth();
   const [f, set] = useQueryState({ status: 'OPEN' });
   const tab = f.awaiting_me === 'true' ? 'MINE' : f.status;
-  const { data, loading } = useApi<any[]>(`/indents${qs({ region_id: f.region_id, client_id: f.client_id, site_id: f.site_id, status: tab === 'MINE' ? undefined : f.status === 'ALL' ? undefined : f.status, awaiting_me: f.awaiting_me, from: f.from, to: f.to })}`);
+  const { data, loading } = useApi<any[]>(`/indents${qs({ kind: 'GENERAL', region_id: f.region_id, client_id: f.client_id, site_id: f.site_id, status: tab === 'MINE' ? undefined : f.status === 'ALL' ? undefined : f.status, awaiting_me: f.awaiting_me, from: f.from, to: f.to })}`);
   return (
     <>
-      <PageHeader title="Indents" subtitle="Site requisitions with future required dates, routed through the approval chain"
+      <PageHeader title="Indents" subtitle="Site requisitions with future required dates, routed through the approval chain. Milk has its own page."
         actions={allowed('indents', 'edit') && <button className="btn" onClick={() => nav('/indents/new')}><Icon name="plus" size={16} /> New indent</button>} />
       <Tabs value={tab} onChange={(t) => set(t === 'MINE' ? { awaiting_me: 'true', status: undefined } : { status: t, awaiting_me: undefined })} tabs={[
         ...(isRole('MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM') ? [{ value: 'MINE', label: 'Needs my action' }] : []),

@@ -1,10 +1,12 @@
 import { Router, type Request } from 'express';
 import { randomInt } from 'node:crypto';
+import type { PoolClient } from 'pg';
 import bcrypt from 'bcryptjs';
 import { crudRouter } from '../lib/crud.js';
 import { canAccessSite, need, type AuthUser } from '../lib/auth.js';
 import { q, one, tx } from '../lib/db.js';
 import { bad, forbidden, notFound, num, str } from '../lib/http.js';
+import { isLitre } from '../lib/masterData.js';
 
 /** People limited to a region or to sites can only change sites inside it (an Ops Head cannot edit another region) */
 async function siteGuard(req: Request, body: any, id?: string) {
@@ -21,6 +23,19 @@ async function deploymentGuard(req: Request, body: any, id?: string) {
     const row = await one<{ site_id: number }>('SELECT site_id FROM deployments WHERE id=$1', [id]);
     if (row && !canAccessSite(req.user, row.site_id)) throw forbidden('This deployment is at a site outside your area');
   }
+}
+
+/** Milk is ordered in litres and millilitres, so a milk product has to be measured in litres */
+async function itemGuard(_req: Request, body: any) {
+  if (body?.is_milk && body.uom !== undefined && !isLitre(body.uom)) throw bad('A milk product must use litres (LTR) as its unit');
+}
+
+/** Replaces the list of products a vendor supplies */
+async function saveVendorItems(c: PoolClient, vendorId: number, body: any) {
+  if (!Array.isArray(body.item_ids)) return;
+  const ids = [...new Set(body.item_ids.map(Number).filter(Boolean))];
+  await c.query('DELETE FROM vendor_items WHERE vendor_id=$1 AND NOT (item_id = ANY($2))', [vendorId, ids]);
+  await c.query('INSERT INTO vendor_items(vendor_id, item_id) SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING', [vendorId, ids]);
 }
 
 const r = Router();
@@ -60,11 +75,11 @@ r.use('/warehouses', crudRouter({
 r.use('/items', crudRouter({
   table: 'items',
   columns: ['code', 'name', 'category', 'uom', 'hsn_code', 'gst_rate', 'mrp', 'min_order_qty', 'reorder_level', 'wh_reorder_level',
-    'std_purchase_rate', 'std_sale_rate', 'shelf_life_days', 'category_id', 'active'],
+    'std_purchase_rate', 'std_sale_rate', 'shelf_life_days', 'category_id', 'is_milk', 'active'],
   required: ['code', 'name', 'category', 'uom', 'category_id'],
   select: `SELECT t.*, ic.name category_name, ic.route, gt.name goods_type_name FROM items t
            LEFT JOIN item_categories ic ON ic.id=t.category_id LEFT JOIN goods_types gt ON gt.code=t.category`,
-  search: ['t.name', 't.code'], filters: { category: 't.category' }, orderBy: 't.category, t.name', module: 'items',
+  search: ['t.name', 't.code'], filters: { category: 't.category' }, orderBy: 't.category, t.name', module: 'items', guard: itemGuard,
 }));
 
 r.use('/goods-types', crudRouter({
@@ -96,7 +111,10 @@ r.use('/vendors', crudRouter({
   columns: ['code', 'name', 'vendor_type', 'gstin', 'contact_person', 'phone', 'email', 'address', 'payment_terms_days',
     'payment_terms_text', 'lead_time_days', 'bank_details', 'active'],
   required: ['code', 'name'], search: ['t.name', 't.code', 't.contact_person'], filters: { vendor_type: 't.vendor_type' },
-  orderBy: 't.name', module: 'vendors',
+  select: `SELECT t.*, p.item_ids, p.item_names FROM vendors t LEFT JOIN LATERAL (
+             SELECT COALESCE(array_agg(i.id ORDER BY i.name), '{}') item_ids, string_agg(i.name, ', ' ORDER BY i.name) item_names
+             FROM vendor_items vi JOIN items i ON i.id=vi.item_id WHERE vi.vendor_id=t.id) p ON TRUE`,
+  orderBy: 't.name', module: 'vendors', saved: saveVendorItems,
 }));
 
 r.use('/vendor-rates', crudRouter({
@@ -323,9 +341,10 @@ r.get('/lookups', async (req, res) => {
     q('SELECT id,name,code,region_id FROM clients WHERE active ORDER BY name'),
     q(`SELECT s.id,s.name,s.code,s.city,s.client_id,s.region_id,c.name client_name FROM sites s JOIN clients c ON c.id=s.client_id
        WHERE s.active ${scope === null ? '' : 'AND s.id = ANY($1)'} ORDER BY s.code`, scope === null ? [] : [scope]),
-    q(`SELECT i.id,i.code,i.name,i.category,i.category_id,COALESCE(ic.route,'WAREHOUSE') route,i.uom,i.min_order_qty,i.reorder_level,i.std_purchase_rate,i.std_sale_rate,i.mrp,i.gst_rate
+    q(`SELECT i.id,i.code,i.name,i.category,i.category_id,COALESCE(ic.route,'WAREHOUSE') route,i.uom,i.min_order_qty,i.reorder_level,i.std_purchase_rate,i.std_sale_rate,i.mrp,i.gst_rate,i.is_milk
        FROM items i LEFT JOIN item_categories ic ON ic.id=i.category_id WHERE i.active ORDER BY i.category,i.name`),
-    q('SELECT id,code,name,vendor_type,payment_terms_days,lead_time_days FROM vendors WHERE active ORDER BY name'),
+    q(`SELECT v.id,v.code,v.name,v.vendor_type,v.payment_terms_days,v.lead_time_days,
+              ARRAY(SELECT vi.item_id FROM vendor_items vi WHERE vi.vendor_id=v.id) item_ids FROM vendors v WHERE v.active ORDER BY v.name`),
     q('SELECT id,code,name FROM warehouses WHERE active ORDER BY name'),
     q('SELECT id,code,name,designation FROM employees WHERE active ORDER BY name'),
   ]);

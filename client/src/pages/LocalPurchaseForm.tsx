@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useLookups, useSite, useUnsavedWarning } from '../lib/hooks';
-import { addDays, money, today } from '../lib/format';
+import { addDays, money, supplies, today } from '../lib/format';
 import { Card, ErrorBox, PageHeader, useToast } from '../components/ui';
 import { Field, Input, Select } from '../components/Form';
 import { validLines, type Line } from '../components/LineItems';
@@ -29,6 +29,7 @@ export default function LocalPurchaseForm() {
 
   const vendors = [...(lk?.vendors ?? [])].sort((a, b) => Number(b.vendor_type === 'LOCAL_MARKET') - Number(a.vendor_type === 'LOCAL_MARKET'));
   const vendorId = pickedVendor || String(vendors[0]?.id ?? '');
+  const vendor = vendors.find((v) => String(v.id) === vendorId);
 
   useEffect(() => {
     if (!indentId) return;
@@ -91,7 +92,7 @@ export default function LocalPurchaseForm() {
             </div>
             <Seg label="Payment" value={mode} onChange={setMode} options={MODES} />
           </div>
-          <ItemSheet lines={lines} onChange={setLines} withRate leadCategory="STORE" />
+          <ItemSheet lines={lines} onChange={setLines} withRate leadCategory="STORE" allow={(i) => !vendor || supplies(vendor, i.id)} />
           <details className="more-details">
             <summary>Reason and bill number</summary>
             <div className="form-grid">

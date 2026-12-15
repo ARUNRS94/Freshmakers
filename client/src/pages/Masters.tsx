@@ -20,6 +20,7 @@ export default function Masters() {
   const regions = (lk?.regions ?? []).map((r) => ({ value: r.id, label: r.name }));
   const customers = (lk?.clients ?? []).map((c) => ({ value: c.id, label: c.name }));
   const items = (lk?.items ?? []).map((i) => ({ value: i.id, label: `${i.name} (${i.uom})` }));
+  const allItems = (lk?.items ?? []).map((i) => ({ value: i.id, label: `${i.name} (${i.code})${i.is_milk ? ' · milk' : ''}` }));
   const vendors = (lk?.vendors ?? []).map((v) => ({ value: v.id, label: v.name }));
   const goodsTypes = (lk?.goods_types ?? []).map((g) => ({ value: g.code, label: g.name }));
   const unitOptions = (lk?.units ?? []).map((u) => ({ value: u.code, label: `${u.code} – ${u.name}` }));
@@ -103,7 +104,7 @@ export default function Masters() {
               { key: 'name', label: 'Item', primary: true, render: (r) => <span>{r.name} <span className="muted small">{r.code}</span></span> },
               { key: 'category', label: 'Goods type', render: (r) => <Badge>{r.category}</Badge> },
               { key: 'category_name', label: 'Category', render: (r) => <span>{r.category_name ?? '—'}{r.route === 'DIRECT' && <span className="muted small"> · direct</span>}</span> },
-              { key: 'uom', label: 'Unit' },
+              { key: 'uom', label: 'Unit', render: (r) => <span>{r.uom}{r.is_milk && <> <Badge tone="teal">Milk</Badge></>}</span> },
               { key: 'min_order_qty', label: 'MOQ', align: 'right', render: (r) => num(r.min_order_qty) },
               { key: 'reorder_level', label: 'Site reorder', align: 'right', render: (r) => num(r.reorder_level) },
               { key: 'wh_reorder_level', label: 'WH reorder', align: 'right', render: (r) => num(r.wh_reorder_level) },
@@ -124,7 +125,8 @@ export default function Masters() {
               { key: 'std_sale_rate', label: 'Standard sell rate (₹)', type: 'number', defaultValue: 0 },
               { key: 'mrp', label: 'MRP (₹)', type: 'number', hint: 'For MRP goods' },
               { key: 'gst_rate', label: 'GST %', type: 'number', defaultValue: 0 }, { key: 'hsn_code', label: 'HSN code' },
-              { key: 'shelf_life_days', label: 'Shelf life (days)', type: 'number' }, { key: 'active', label: 'Active', type: 'checkbox' },
+              { key: 'shelf_life_days', label: 'Shelf life (days)', type: 'number' },
+              { key: 'is_milk', label: 'Milk product', type: 'checkbox', defaultValue: false, hint: 'Ordered on the Milk indent page. The unit must be LTR.' }, { key: 'active', label: 'Active', type: 'checkbox' },
             ]} />
         </>
       );
@@ -176,6 +178,7 @@ export default function Masters() {
               { key: 'name', label: 'Vendor', primary: true, render: (r) => <span>{r.name} <span className="muted small">{r.code}</span></span> },
               { key: 'vendor_type', label: 'Type', render: (r) => <Badge>{r.vendor_type}</Badge> },
               { key: 'contact_person', label: 'Contact', render: (r) => <span>{r.contact_person ?? '—'}<br /><span className="muted small">{r.phone}</span></span> },
+              { key: 'item_names', label: 'Products', render: (r) => (r.item_ids.length ? <span title={r.item_names}>{r.item_ids.length > 3 ? `${r.item_ids.length} products` : r.item_names}</span> : <span className="muted">Any</span>) },
               { key: 'payment_terms_text', label: 'Payment terms', render: (r) => r.payment_terms_text ?? `${r.payment_terms_days} days` },
               { key: 'lead_time_days', label: 'Lead time', align: 'right', render: (r) => `${r.lead_time_days} d` },
             ]}
@@ -186,6 +189,8 @@ export default function Masters() {
               { key: 'payment_terms_days', label: 'Payment terms (days)', type: 'number', defaultValue: 30 },
               { key: 'payment_terms_text', label: 'Payment terms (text)', hint: 'e.g. 50% advance, balance in 30 days' },
               { key: 'lead_time_days', label: 'Lead time (days)', type: 'number', defaultValue: 2 },
+              { key: 'item_ids', label: 'Products supplied', type: 'multiselect', options: allItems,
+                hint: 'Orders to this vendor can only include these products. Leave empty to allow any.' },
               { key: 'address', label: 'Address', type: 'textarea' }, { key: 'bank_details', label: 'Bank details', type: 'textarea' },
               { key: 'active', label: 'Active', type: 'checkbox' },
             ]} />

@@ -15,6 +15,7 @@ const MASTER_MODULES = ['regions', 'customers', 'sites', 'warehouses', 'items', 
 export const QUICK: NavItem[] = [
   { to: '/consumption', label: 'Daily consumption', icon: 'cup', module: 'consumption', level: 'edit' },
   { to: '/indents/new', label: 'New indent', icon: 'clipboard', module: 'indents', level: 'edit' },
+  { to: '/milk/new', label: 'Milk indent', icon: 'drop', module: 'indents', level: 'edit' },
   { to: '/local-purchases/new', label: 'Local purchase', icon: 'store', module: 'local_purchases', level: 'edit' },
 ];
 
@@ -31,6 +32,10 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { to: '/local-purchases', label: 'Local purchases', icon: 'store', module: 'local_purchases' },
     { to: '/stock-counts', label: 'Stock count', icon: 'list', module: 'stock_counts' },
     { to: '/transfers', label: 'Transfers', icon: 'swap', module: 'transfers' },
+  ] },
+  { group: 'Milk', items: [
+    { to: '/milk', label: 'Milk indents', icon: 'drop', module: 'indents' },
+    { to: '/milk/reports', label: 'Milk reports', icon: 'chart', module: 'reports' },
   ] },
   { group: 'Supply chain', items: [
     { to: '/dispatches', label: 'Delivery challans (DC)', icon: 'truck', module: 'dispatches' },
@@ -136,7 +141,7 @@ export function Layout() {
               <div key={g.group} className="nav-group">
                 <div className="nav-group-label">{g.group}</div>
                 {items.map((i) => (
-                  <NavLink key={i.to} to={i.to} end={i.to === '/' || i.to === '/masters'} className="nav-link">
+                  <NavLink key={i.to} to={i.to} end={['/', '/masters', '/milk'].includes(i.to)} className="nav-link">
                     <Icon name={i.icon} /> <span>{i.label}</span>
                     {i.to === '/alerts' && alertCount > 0 && <span className="pill pill-red">{alertCount}</span>}
                   </NavLink>

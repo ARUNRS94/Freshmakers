@@ -66,8 +66,8 @@ Production: `npm run build && npm start`. One Node process serves the API and th
 *Setup → Masters* lists every master with **Template**, **Export**, **Import** and **Manage** actions. Files are CSV (opens in Excel; save as "CSV UTF-8"). The same **Template / Export / Import** buttons are also at the top of each master page (and on *People → Staff & deployment* for employees and deployments).
 - Import upserts on the natural key (code, or vendor/customer + item + effective date for rates). Blank cells keep the current value on existing records.
 - Every import is previewed first and is all-or-nothing: one bad row means nothing is saved.
-- Masters covered: regions, payment terms, customers, sites, warehouses, goods types, units, item categories, items, vendors, vendor and customer rates, employees, deployments (employee + site + from date; overlapping deployments are refused) and site reorder levels (site + item).
-- Import in dependency order: Regions and Payment terms → Customers → Sites; Items and Vendors → rates; Employees and Sites → Deployments; Sites and Items → Site reorder levels. Rows starting with `#` are ignored, so template hint and example rows are safe to leave in.
+- Masters covered: regions, payment terms, customers, sites, warehouses, goods types, units, item categories, items, vendors, vendor and customer rates, employees, deployments (employee + site + from date; overlapping deployments are refused) and site reorder levels (site + item), and vendor products (vendor + item).
+- Import in dependency order: Regions and Payment terms → Customers → Sites; Items and Vendors → rates and vendor products; Employees and Sites → Deployments; Sites and Items → Site reorder levels. Rows starting with `#` are ignored, so template hint and example rows are safe to leave in.
 - Import and export follow the role access table; site-scoped users only export and import their own sites. Users (logins and passwords) and the hierarchy map are not included.
 
 ## Roles, access and audit
@@ -86,9 +86,10 @@ Each **item category** has a supply route. An indent that mixes routes is split 
 | Route | Flow |
 |---|---|
 | **Via warehouse** (e.g. coffee) | Supervisor raises indent → Ops Head approves → Warehouse Executive creates a **delivery challan (DC)** from warehouse stock, partial quantities allowed → SCM Manager approves the DC (stock leaves the warehouse) → site **GRN** confirms what arrived → customer invoice is raised automatically |
-| **Direct from vendor** (e.g. milk) | Supervisor raises indent → Ops Head approves → SCM Manager approves → vendor delivers → site **GRN** records vendor, quantity and rate (stock in, vendor bill created) |
+| **Direct from vendor** | Supervisor raises indent → Ops Head approves → SCM Manager approves → vendor delivers → site **GRN** records vendor, quantity and rate (stock in, vendor bill created) |
 
 - **Warehouse stock** comes in on a **PO to a vendor** and its **GRN into the warehouse**, and from site transfers back to the warehouse. It goes out on approved DCs.
+- **GRN photos:** up to 4 photos (bill or goods) can be taken or uploaded while entering a site GRN, a PO GRN or a DC receipt. The app shrinks them before sending; they are stored in the database and opened from the GRN.
 - **Transfers** run site → site or site → warehouse. A supervisor submits; stock moves only when the SCM Manager approves.
 - **PDFs** are available for POs, GRNs, DCs, site GRNs and invoices. The company name, address and GSTIN on them are set under *Users, roles & access*.
 - **Masters** for goods types, units, item categories (with route) and payment terms. Item names must be unique.
@@ -99,10 +100,19 @@ Each **item category** has a supply route. An indent that mixes routes is split 
 - **Deploy employee** takes several sites at once (one deployment per site); a site the person is already deployed at for that period is skipped.
 - Site lists show *site code - site name - customer*, sorted by code.
 
+## Milk
+- **Milk products** are items ticked *Milk product* in the Item master; their unit must be litres (LTR). Quantities are entered as litres and millilitres.
+- **Vendor products:** *Vendor master → Products supplied* lists what a vendor supplies. Once a vendor has products listed, milk indents, POs, local purchases and site GRNs for that vendor offer and accept only those. A vendor with none listed is not restricted. The list can also be imported (*Vendor products*).
+- **Flow:** Barista or Supervisor raises a milk indent (site, date, vendor, quantities) → Ops Head approves, one by one or several at once → vendor delivers → site GRN adds the stock and creates the vendor bill. There is no SCM step.
+- **PDF list:** *Milk → Milk indents* downloads the list on approval, or later from the Approved tab for a chosen day and vendor, with totals per product.
+- Milk on a general indent or from the planner is moved to its own milk indent on submit.
+- **Milk reports:** daily consumption, ordered against received, purchases, stock, vendor bills and dues, and vendor payments, with the usual grouping, filters and CSV.
+
 ## Key business rules
-- **Approval chain** (default Ops Head; configurable under *Users, roles & access*): stages at or below the raiser's role are skipped, and direct-from-vendor indents also need the SCM Manager. Approvers can reduce quantities, reject (a reason is required) or send back to draft. Status moves to Partial or Fulfilled automatically.
+- **Approval chain** (default Ops Head; configurable under *Users, roles & access*): stages at or below the raiser's role are skipped, and direct-from-vendor indents also need the SCM Manager (milk does not; it stops at the Ops Head). Approvers can reduce quantities, reject (a reason is required) or send back to draft. Status moves to Partial or Fulfilled automatically.
 - **Stock** is the sum of `stock_ledger` movements: OPENING, GRN, LOCAL_PURCHASE, DISPATCH_OUT/IN, CONSUMPTION, WASTAGE, ADJUSTMENT, TRANSFER_OUT/IN.
+- **Dates**: "today" on the server is the date in India (Asia/Kolkata), wherever it is hosted.
 - **Client billing** uses the client-specific rate on the dispatch date. If there is none, MRP is used for MRP goods and the standard sell rate otherwise.
 
 ## API overview (all under `/api`, JWT bearer auth)
-`auth/login`, `auth/me` · `lookups` · CRUD: `regions`, `clients`, `sites`, `warehouses`, `items`, `vendors`, `vendor-rates`, `client-rates`, `employees`, `deployments`, `users`, `site-item-settings`, `settings` · `stock`, `stock/ledger`, `consumption(/sheet)`, `stock-counts`, `transfers`, `planner` · `indents` (+ `/:id/submit|approve|reject|send-back|cancel|close`) · `purchase-orders` (+ `/:id/grn|ack|cancel|close`) · `local-purchases` · `dispatches` (+ `/:id/receive|cancel`) · `finance/vendor-bills|vendor-payments|client-invoices|client-receipts|ageing` · `attendance(/sheet|/summary)`, `deployment-gaps` · `dashboard`, `alerts`, `reports/:key` · `master-data` (+ `/:key/template|export|import`)
+`auth/login`, `auth/me` · `lookups` · CRUD: `regions`, `clients`, `sites`, `warehouses`, `items`, `vendors`, `vendor-rates`, `client-rates`, `employees`, `deployments`, `users`, `site-item-settings`, `settings` · `stock`, `stock/ledger`, `consumption(/sheet)`, `stock-counts`, `transfers`, `planner` · `indents` (+ `/:id/submit|approve|reject|send-back|cancel|close`) · `milk/indents`, `milk/approve` · `purchase-orders` (+ `/:id/grn|ack|cancel|close`) · `local-purchases` · `dispatches` (+ `/:id/receive|cancel`) · `finance/vendor-bills|vendor-payments|client-invoices|client-receipts|ageing` · `attendance(/sheet|/summary)`, `deployment-gaps` · `dashboard`, `alerts`, `reports/:key` · `master-data` (+ `/:key/template|export|import`)

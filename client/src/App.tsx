@@ -12,6 +12,8 @@ const Consumption = lazy(() => import('./pages/Consumption'));
 const Indents = lazy(() => import('./pages/Indents'));
 const IndentForm = lazy(() => import('./pages/IndentForm'));
 const IndentDetail = lazy(() => import('./pages/IndentDetail'));
+const MilkIndents = lazy(() => import('./pages/MilkIndents'));
+const MilkForm = lazy(() => import('./pages/MilkForm'));
 const Planner = lazy(() => import('./pages/Planner'));
 const PurchaseOrders = lazy(() => import('./pages/PurchaseOrders'));
 const POForm = lazy(() => import('./pages/POForm'));
@@ -54,6 +56,10 @@ export default function App() {
         <Route path="indents/:id/edit" element={<IndentForm />} />
         <Route path="indents/:id" element={<IndentDetail />} />
         <Route path="indents/:id/receive" element={<SiteGrnForm />} />
+        <Route path="milk" element={<MilkIndents />} />
+        <Route path="milk/new" element={<MilkForm />} />
+        <Route path="milk/:id/edit" element={<MilkForm />} />
+        <Route path="milk/reports" element={<Reports key="milk" milk />} />
         <Route path="planner" element={<Planner />} />
         <Route path="purchase-orders" element={<PurchaseOrders />} />
         <Route path="purchase-orders/new" element={<POForm />} />
@@ -72,7 +78,7 @@ export default function App() {
         <Route path="my-attendance" element={<MyAttendance />} />
         <Route path="audit" element={<AuditLog />} />
         <Route path="employees" element={<Employees />} />
-        <Route path="reports" element={<Reports />} />
+        <Route path="reports" element={<Reports key="all" />} />
         <Route path="masters" element={<MastersHub />} />
         <Route path="masters/users" element={<Users />} />
         <Route path="masters/hierarchy" element={<Hierarchy />} />

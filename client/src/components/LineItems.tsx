@@ -15,15 +15,18 @@ interface Props {
   onChange: (l: Line[]) => void;
   withRate?: boolean;
   categories?: string[];
+  /** limits the choices, e.g. to what the vendor supplies */
+  allow?: (itemId: number) => boolean;
   qtyLabel?: string;
   rateHint?: (itemId: number) => string | undefined;
 }
 
 export const emptyLine = (): Line => ({ item_id: '', qty: '', rate: '' });
 
-export function LineItems({ lines, onChange, withRate, categories, qtyLabel = 'Qty', rateHint }: Props) {
+export function LineItems({ lines, onChange, withRate, categories, allow, qtyLabel = 'Qty', rateHint }: Props) {
   const lk = useLookups();
-  const items = (lk?.items ?? []).filter((i) => !categories || categories.includes(i.category));
+  const fits = (i: { id: number; category: string }) => (!categories || categories.includes(i.category)) && (!allow || allow(i.id));
+  const items = (lk?.items ?? []).filter((i) => fits(i) || lines.some((l) => l.item_id === String(i.id)));
   const upd = (i: number, patch: Partial<Line>) => onChange(lines.map((l, k) => (k === i ? { ...l, ...patch } : l)));
   const total = lines.reduce((a, l) => a + Number(l.qty || 0) * Number(l.rate || 0), 0);
   const used = new Set(lines.map((l) => l.item_id));
@@ -35,6 +38,7 @@ export function LineItems({ lines, onChange, withRate, categories, qtyLabel = 'Q
       </div>
       {lines.map((l, i) => {
         const it = lk?.items.find((x) => String(x.id) === l.item_id);
+        const notSupplied = it && allow && !allow(it.id);
         const below = it && it.min_order_qty > 0 && l.qty && Number(l.qty) < it.min_order_qty;
         return (
           <div key={i} className={`line ${withRate ? 'with-rate' : ''}`}>
@@ -61,8 +65,9 @@ export function LineItems({ lines, onChange, withRate, categories, qtyLabel = 'Q
             <button type="button" className="icon-btn danger" aria-label="Remove line" onClick={() => onChange(lines.length > 1 ? lines.filter((_, k) => k !== i) : [emptyLine()])}>
               <Icon name="x" size={16} />
             </button>
-            {(below || l.hint || (it && rateHint?.(it.id))) && (
+            {(below || notSupplied || l.hint || (it && rateHint?.(it.id))) && (
               <div className="line-hint">
+                {notSupplied && <span className="text-warn">This vendor does not supply {it!.name}. </span>}
                 {below && <span className="text-warn">Below MOQ of {it!.min_order_qty} {it!.uom}. </span>}
                 {it && rateHint?.(it.id)} {l.hint}
               </div>

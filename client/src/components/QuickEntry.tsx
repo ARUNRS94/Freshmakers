@@ -69,10 +69,12 @@ interface SheetProps {
   suggested?: Record<number, number>;
   /** this goods type is listed first */
   leadCategory?: string;
+  /** limits the list, e.g. to what a vendor supplies; anything already entered stays visible */
+  allow?: (item: Lookups['items'][number]) => boolean;
 }
 
 /** Every item in one list: type a quantity or tap + and it is on the order, with no adding rows */
-export function ItemSheet({ lines, onChange, withRate, info, suggested = {}, leadCategory }: SheetProps) {
+export function ItemSheet({ lines, onChange, withRate, info, suggested = {}, leadCategory, allow }: SheetProps) {
   const lk = useLookups();
   const [term, setTerm] = useState('');
   const [filter, setFilter] = useState('ALL');
@@ -87,7 +89,7 @@ export function ItemSheet({ lines, onChange, withRate, info, suggested = {}, lea
   };
 
   const rank = (i: Item) => (suggested[i.id] > 0 || i.category === leadCategory ? 0 : 1);
-  const items = [...(lk?.items ?? [])]
+  const items = (lk?.items ?? []).filter((i) => !allow || allow(i) || Number(lineOf(i.id)?.qty) > 0)
     .sort((a, b) => rank(a) - rank(b))
     .filter((i) => !term || i.name.toLowerCase().includes(term.toLowerCase()) || i.code.toLowerCase().includes(term.toLowerCase()))
     .filter((i) => filter === 'ALL' || (filter === 'PICKED' ? Number(lineOf(i.id)?.qty) > 0 : i.category === filter));

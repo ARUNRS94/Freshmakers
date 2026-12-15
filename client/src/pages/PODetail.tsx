@@ -9,6 +9,7 @@ import { DataTable } from '../components/DataTable';
 import { useAuth } from '../lib/auth';
 import { grnPdf, poPdf } from '../lib/documents';
 import { Icon } from '../components/ui';
+import { PhotoButton, PhotoInput } from '../components/GrnPhotos';
 
 export default function PODetail() {
   const { id } = useParams();
@@ -19,6 +20,7 @@ export default function PODetail() {
   const [recv, setRecv] = useState<Record<number, { q: string; r: string; b: string; e: string }>>({});
   const [inv, setInv] = useState('');
   const [grnDate, setGrnDate] = useState(today());
+  const [photos, setPhotos] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -45,10 +47,11 @@ export default function PODetail() {
 
   const openGrn = () => {
     setRecv(Object.fromEntries(d.lines.map((l: any) => [l.id, { q: String(Math.max(0, l.qty_ordered - l.qty_received)), r: '', b: '', e: '' }])));
+    setPhotos([]);
     setGrnOpen(true);
   };
   const postGrn = async () => {
-    const ok = await run(() => api(`/purchase-orders/${id}/grn`, { body: { vendor_invoice_no: inv, grn_date: grnDate,
+    const ok = await run(() => api(`/purchase-orders/${id}/grn`, { body: { vendor_invoice_no: inv, grn_date: grnDate, photos,
       lines: Object.entries(recv).map(([pl, v]) => ({ po_line_id: Number(pl), qty_received: Number(v.q || 0), qty_rejected: Number(v.r || 0), batch_no: v.b, expiry_date: v.e || undefined })) } }), 'Goods received, stock and vendor bill updated');
     if (ok) setGrnOpen(false);
   };
@@ -91,6 +94,7 @@ export default function PODetail() {
           { key: 'vendor_invoice_no', label: 'Vendor invoice' },
           { key: 'lines', label: 'Items', render: (g) => (g.lines ?? []).map((l: any) => `${l.item_name}: ${l.qty_received}${l.qty_rejected ? ` (+${l.qty_rejected} rejected)` : ''}`).join(', ') },
           { key: 'created_by_name', label: 'By' },
+          { key: 'photos', label: 'Photos', value: (g) => g.photos?.length || '', render: (g) => <PhotoButton base={`/grns/${g.id}`} ids={g.photos} /> },
           { key: 'pdf', label: '', value: () => '', render: (g) => <button className="btn btn-ghost btn-sm" onClick={() => api(`/grns/${g.id}`).then(grnPdf)}>PDF</button> },
         ]} />
       </Card>
@@ -102,6 +106,7 @@ export default function PODetail() {
           <Field label="Vendor invoice no."><Input value={inv} onChange={(e) => setInv(e.target.value)} /></Field>
           <Field label="Received on"><Input type="date" max={today()} value={grnDate} onChange={(e) => setGrnDate(e.target.value)} /></Field>
         </div>
+        <PhotoInput value={photos} onChange={setPhotos} />
         <div className="dt-scroll">
           <table className="table">
             <thead><tr><th>Item</th><th className="ta-right">Pending</th><th>Accepted</th><th>Rejected</th><th>Batch</th><th>Expiry</th></tr></thead>

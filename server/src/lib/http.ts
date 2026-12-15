@@ -56,10 +56,9 @@ export function must<T>(v: T | undefined | null, name: string): T {
   if (v === undefined || v === null || (v as any) === '') throw bad(`${name} is required`);
   return v;
 }
-export const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+const indiaDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
+/** Today in India, wherever the server runs: at 5 am, when milk arrives, a UTC server is still on yesterday */
+export const today = () => indiaDay.format(new Date());
 export const addDays = (d: string, n: number) => {
   const x = new Date(d + 'T00:00:00Z');
   x.setUTCDate(x.getUTCDate() + n);

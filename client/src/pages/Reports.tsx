@@ -1,7 +1,7 @@
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { qs } from '../lib/api';
 import { useApi, useQueryState } from '../lib/hooks';
-import { money, moneyShort, num } from '../lib/format';
+import { litres, money, moneyShort, num } from '../lib/format';
 import { Card, ErrorBox, PageHeader } from '../components/ui';
 import { SliceBar, defaultRange, type Slicer } from '../components/Filters';
 import { DataTable, type Column } from '../components/DataTable';
@@ -11,16 +11,20 @@ const MONEY = /value|amount|billed|paid|balance|overdue|received|margin$|rate/;
 const label = (k: string) => k.replace(/_/g, ' ').replace(/pct$/, '%').replace(/^./, (c) => c.toUpperCase());
 const dimKey = (g: string) => (g === 'd' ? 'date' : g);
 
-export default function Reports() {
-  const [f, set] = useQueryState({ key: 'consumption', ...defaultRange(30) });
-  const { data: defs } = useApi<any[]>('/reports');
+const LITRES = /^litres/;
+
+/** All reports, or only the milk ones on the Milk reports page */
+export default function Reports({ milk }: { milk?: boolean }) {
+  const [f, set] = useQueryState({ key: milk ? 'milk_consumption' : 'consumption', ...defaultRange(30) });
+  const { data: all } = useApi<any[]>('/reports');
+  const defs = milk ? all?.filter((d) => d.group === 'milk') : all;
   const def = defs?.find((d) => d.key === f.key);
-  const groupBy = f.group_by ?? def?.dims.find((d: string) => d !== 'd' && d !== 'month') ?? 'region';
+  const groupBy = f.group_by ?? def?.default_group ?? def?.dims.find((d: string) => d !== 'd' && d !== 'month') ?? 'region';
   const { data, loading, error } = useApi<any>(def ? `/reports/${f.key}${qs({ ...f, key: undefined, group_by: groupBy })}` : null);
 
   const dims: string[] = data?.group_by ?? [];
   const measures: string[] = data?.measures ?? [];
-  const firstMoney = measures.find((m) => MONEY.test(m) && !m.endsWith('pct') && m !== 'avg_rate' && m !== 'min_rate' && m !== 'max_rate') ?? measures[0];
+  const firstMoney = (def?.group === 'milk' && measures.find((m) => m.startsWith('litres_'))) || (measures.find((m) => MONEY.test(m) && !m.endsWith('pct') && m !== 'avg_rate' && m !== 'min_rate' && m !== 'max_rate') ?? measures[0]);
   const [chartMeasure] = [f.measure && measures.includes(f.measure) ? f.measure : firstMoney];
 
   const cols: Column[] = [
@@ -29,23 +33,26 @@ export default function Reports() {
     ...measures.map((m) => ({
       key: m, label: label(m), align: 'right' as const,
       sum: !/pct|avg|min|max/.test(m),
-      render: (r: any) => (r[m] === null || r[m] === undefined ? '—' : MONEY.test(m) ? money(r[m], m.includes('rate')) : /pct/.test(m) ? `${num(r[m])}%` : num(r[m])),
+      render: (r: any) => (r[m] === null || r[m] === undefined ? '—' : LITRES.test(m) ? litres(r[m]) : MONEY.test(m) ? money(r[m], m.includes('rate')) : /pct/.test(m) ? `${num(r[m])}%` : num(r[m])),
     })),
   ];
 
-  const slicers: Slicer[] = ['region', 'client', 'site', 'category', 'item', 'vendor', ...(def?.dated !== false ? ['dates' as Slicer] : [])];
+  const isMilk = def?.group === 'milk';
+  const has = (d: string) => !isMilk || def.dims.includes(d);
+  const slicers: Slicer[] = [...(has('site') ? ['region', 'client', 'site'] as Slicer[] : []), ...(isMilk ? [] : ['category' as Slicer]), 'item', ...(has('vendor') ? ['vendor' as Slicer] : []), ...(def?.dated !== false ? ['dates' as Slicer] : [])];
   const chartRows = (data?.rows ?? []).slice(0, 25).map((r: any) => ({ ...r, _label: dims.map((g) => r[dimKey(g)]).join(' · ') }));
   const isMoney = MONEY.test(chartMeasure ?? '');
   const timeSeries = dims.length === 1 && (dims[0] === 'd' || dims[0] === 'month');
 
   return (
     <>
-      <PageHeader title="Reports" subtitle="Slice any dataset by region, company, site, item, vendor and time" />
+      {milk ? <PageHeader title="Milk reports" subtitle="Daily consumption, orders against deliveries, purchases and vendor payments for milk" />
+        : <PageHeader title="Reports" subtitle="Slice any dataset by region, company, site, item, vendor and time" />}
       <Card>
         <div className="form-grid">
           <label className="field">
             <span className="field-label">Report</span>
-            <select className="input" value={f.key} onChange={(e) => set({ key: e.target.value, group_by: undefined, measure: undefined })}>
+            <select className="input" value={f.key} onChange={(e) => set({ key: e.target.value, group_by: undefined, measure: undefined, ...(milk ? { region_id: undefined, client_id: undefined, site_id: undefined, vendor_id: undefined } : {}) })}>
               {defs?.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}
             </select>
           </label>
@@ -67,7 +74,7 @@ export default function Reports() {
           </div>
         </div>
       </Card>
-      <SliceBar values={f} set={set} show={slicers} />
+      <SliceBar values={f} set={set} show={slicers} milkOnly={isMilk} />
       <ErrorBox>{error}</ErrorBox>
       {chartRows.length > 1 && chartMeasure && (
         <Card title={`${label(chartMeasure)} by ${dims.map((g) => DIM_LABEL[g]).join(' · ')}${(data?.rows.length ?? 0) > 25 ? ' (top 25 rows)' : ''}`}

@@ -11,6 +11,8 @@ interface Props {
   set: (p: Record<string, string | undefined>) => void;
   show: Slicer[];
   extra?: React.ReactNode;
+  /** offer only milk in the item list */
+  milkOnly?: boolean;
 }
 
 const PRESETS = [
@@ -24,7 +26,7 @@ export function defaultRange(days = 30) {
   return { from: addDays(to, -(days - 1)), to };
 }
 
-export function SliceBar({ values: v, set, show, extra }: Props) {
+export function SliceBar({ values: v, set, show, extra, milkOnly }: Props) {
   const lk = useLookups();
   const [open, setOpen] = useState(false);
   const has = (s: Slicer) => show.includes(s);
@@ -72,7 +74,7 @@ export function SliceBar({ values: v, set, show, extra }: Props) {
         {has('item') && (
           <select className="input" value={v.item_id ?? ''} aria-label="Item" onChange={(e) => set({ item_id: e.target.value })}>
             <option value="">All items</option>
-            {lk?.items.filter((i) => !v.category || i.category === v.category).map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+            {lk?.items.filter((i) => !milkOnly || i.is_milk).filter((i) => !v.category || i.category === v.category).map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
           </select>
         )}
         {has('vendor') && (

@@ -1,5 +1,6 @@
 import { Router, type Request } from 'express';
-import { q, one, Where } from './db.js';
+import type { PoolClient } from 'pg';
+import { q, one, tx, Where } from './db.js';
 import { need } from './auth.js';
 import type { ModuleKey } from './access.js';
 import { bad, notFound } from './http.js';
@@ -21,6 +22,8 @@ export interface CrudConfig {
   siteColumn?: string;
   /** extra checks before a create, update or delete; throw to refuse */
   guard?: (req: Request, body: any, id?: string) => Promise<void>;
+  /** saves linked records (such as a vendor's products) in the same transaction */
+  saved?: (c: PoolClient, id: number, body: any) => Promise<void>;
 }
 
 export function crudRouter(cfg: CrudConfig) {
@@ -67,20 +70,28 @@ export function crudRouter(cfg: CrudConfig) {
   r.post('/', need(cfg.module), async (req, res) => {
     await cfg.guard?.(req, req.body);
     const { cols, vals } = pick(req.body, false);
-    const row = await one(
-      `INSERT INTO ${cfg.table}(${cols.join(',')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(',')}) RETURNING *`,
-      vals,
-    );
+    const row = await tx(async (c) => {
+      const created = await one<any>(
+        `INSERT INTO ${cfg.table}(${cols.join(',')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(',')}) RETURNING *`,
+        vals, c,
+      );
+      await cfg.saved?.(c, created.id, req.body);
+      return created;
+    });
     res.status(201).json(row);
   });
 
   r.put('/:id', need(cfg.module), async (req, res) => {
     await cfg.guard?.(req, req.body, String(req.params.id));
     const { cols, vals } = pick(req.body, true);
-    const row = await one(
-      `UPDATE ${cfg.table} SET ${cols.map((c, i) => `${c}=$${i + 1}`).join(',')} WHERE id=$${cols.length + 1} RETURNING *`,
-      [...vals, req.params.id],
-    );
+    const row = await tx(async (c) => {
+      const updated = await one<any>(
+        `UPDATE ${cfg.table} SET ${cols.map((col, i) => `${col}=$${i + 1}`).join(',')} WHERE id=$${cols.length + 1} RETURNING *`,
+        [...vals, req.params.id], c,
+      );
+      if (updated) await cfg.saved?.(c, updated.id, req.body);
+      return updated;
+    });
     if (!row) throw notFound();
     res.json(row);
   });

@@ -3,6 +3,8 @@ import { api } from './api';
 export interface PdfColumn {
   header: string;
   align?: 'left' | 'right' | 'center';
+  /** Keeps the cell on one line */
+  nowrap?: boolean;
 }
 
 export interface PdfDoc {
@@ -123,7 +125,7 @@ export async function downloadPdf(d: PdfDoc) {
     body: d.rows.map((r) => r.map((v) => String(v ?? ''))),
     headStyles: { fillColor: BRAND, textColor: 255, fontSize: 8.5 },
     styles: { fontSize: 8.5, cellPadding: 1.8 },
-    columnStyles: Object.fromEntries(d.columns.map((c, i) => [i, { halign: c.align ?? 'left' }])),
+    columnStyles: Object.fromEntries(d.columns.map((c, i) => [i, { halign: c.align ?? 'left', ...(c.nowrap ? { cellWidth: 'wrap' as const } : {}) }])),
     // headings line up with their numbers
     didParseCell: (h: any) => { if (h.section === 'head') h.cell.styles.halign = d.columns[h.column.index]?.align ?? 'left'; },
   });
@@ -149,6 +151,9 @@ export async function downloadPdf(d: PdfDoc) {
 
   if (d.signatures?.length) {
     const sy = H - 28;
+    // a long list can reach the foot of the page; sign on a fresh page rather than over the text
+    const end = y + (d.notes ? 7 + doc.splitTextToSize(d.notes, W - 2 * M).length * 4 : 0);
+    if (end > sy - 12) doc.addPage();
     const sw = (W - 2 * M) / d.signatures.length;
     doc.setFontSize(8.5);
     d.signatures.forEach((s, i) => {

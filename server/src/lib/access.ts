@@ -74,6 +74,7 @@ export const VIEW_GATES: Gate[] = [
   { path: '/consumption', module: 'consumption' },
   { path: '/stock', module: 'stock' },
   { path: '/indents', module: 'indents' },
+  { path: '/milk', module: 'indents' },
   // the indent form shows stock and suggested quantities from the planner
   { path: '/planner', module: 'planner', orEdit: 'indents' },
   { path: '/local-purchases', module: 'local_purchases' },

@@ -7,6 +7,7 @@ import { Badge, Card, ErrorBox, PageHeader, Spinner, Stat, useToast } from '../c
 import { useAuth } from '../lib/auth';
 import { dcPdf } from '../lib/documents';
 import { Icon } from '../components/ui';
+import { PhotoButton, PhotoInput } from '../components/GrnPhotos';
 
 export default function DispatchDetail() {
   const { id } = useParams();
@@ -14,6 +15,7 @@ export default function DispatchDetail() {
   const toast = useToast();
   const { data: d, loading, error, reload } = useApi<any>(`/dispatches/${id}`);
   const [recv, setRecv] = useState<Record<number, string>>({});
+  const [photos, setPhotos] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -63,6 +65,7 @@ export default function DispatchDetail() {
           {d.approved_by_name && <Stat label={d.status === 'CANCELLED' ? 'Rejected by' : 'Approved by'}>{d.approved_by_name}</Stat>}
           {d.reject_reason && <Stat label="Reason">{d.reject_reason}</Stat>}
           {d.received_date && <Stat label="Received">{fmtDate(d.received_date)} · {d.received_by_name}</Stat>}
+          {d.photos?.length > 0 && <Stat label="Photos"><PhotoButton base={`/dispatches/${id}`} ids={d.photos} /></Stat>}
         </div>
       </Card>
       <Card title={canReceive ? 'Confirm quantities received' : 'Items'} pad={false}>
@@ -89,10 +92,11 @@ export default function DispatchDetail() {
             </tbody>
           </table>
         </div>
+        {canReceive && <div className="card-body" style={{ borderTop: '1px solid var(--border)' }}><PhotoInput value={photos} onChange={setPhotos} /></div>}
         {canReceive && (
           <div className="card-body row gap" style={{ justifyContent: 'flex-end', borderTop: '1px solid var(--border)' }}>
             <span className="muted small grow">Stock will be added to the site and the customer invoice raised for received quantities.</span>
-            <button className="btn" disabled={busy} onClick={() => run(`/dispatches/${id}/receive`, { lines: Object.entries(recv).map(([lid, q]) => ({ id: Number(lid), qty_received: Number(q || 0) })) }, 'Receipt confirmed')}>
+            <button className="btn" disabled={busy} onClick={() => run(`/dispatches/${id}/receive`, { photos, lines: Object.entries(recv).map(([lid, q]) => ({ id: Number(lid), qty_received: Number(q || 0) })) }, 'Receipt confirmed')}>
               Confirm receipt
             </button>
           </div>
