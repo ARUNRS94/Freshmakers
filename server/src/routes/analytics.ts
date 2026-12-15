@@ -408,12 +408,13 @@ const REPORTS: Record<string, ReportDef> = {
   },
   milk_indents: {
     label: 'Milk: ordered vs delivered', group: 'milk',
-    sql: `SELECT x.required_date d, ${SITE_DIMS}, COALESCE(v.name, 'Not chosen') vendor, i.name item, i.uom, x.status::text status, x.id indent_id,
+    sql: `SELECT x.required_date d, ${SITE_DIMS}, COALESCE(v.name, (SELECT string_agg(DISTINCT rv.name, ', ') FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id JOIN vendors rv ON rv.id=sr.vendor_id WHERE sl.indent_line_id=l.id), 'Not delivered yet') vendor, i.name item, i.uom, x.status::text status, x.id indent_id,
                  l.qty_requested, COALESCE(l.qty_approved,l.qty_requested) qty_approved, l.qty_fulfilled,
                  CASE WHEN x.status IN ('PENDING','APPROVED','PARTIAL') THEN GREATEST(COALESCE(l.qty_approved,l.qty_requested)-l.qty_fulfilled,0) ELSE 0 END qty_pending
           FROM indents x JOIN indent_lines l ON l.indent_id=x.id ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=l.item_id
           LEFT JOIN vendors v ON v.id=x.vendor_id {where} AND i.is_milk AND x.status NOT IN ('DRAFT','CANCELLED','REJECTED')`,
-    dateCol: 'x.required_date', siteAlias: 's', itemCol: 'i.id', vendorCol: 'x.vendor_id',
+    dateCol: 'x.required_date', siteAlias: 's', itemCol: 'i.id',
+    vendorCol: 'COALESCE(x.vendor_id, (SELECT sr.vendor_id FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id WHERE sl.indent_line_id=l.id ORDER BY sr.id DESC LIMIT 1))',
     dims: ['d', 'month', 'region', 'client', 'site', 'vendor', 'item', 'status'],
     measures: { indents: 'COUNT(DISTINCT indent_id)', litres_ordered: 'SUM(qty_requested)', litres_approved: 'SUM(qty_approved)',
       litres_delivered: 'SUM(qty_fulfilled)', litres_pending: 'SUM(qty_pending)',

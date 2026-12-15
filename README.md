@@ -102,8 +102,8 @@ Each **item category** has a supply route. An indent that mixes routes is split 
 
 ## Milk
 - **Milk products** are items ticked *Milk product* in the Item master; their unit must be litres (LTR). Quantities are entered as litres and millilitres.
-- **Vendor products:** *Vendor master → Products supplied* lists what a vendor supplies. Once a vendor has products listed, milk indents, POs, local purchases and site GRNs for that vendor offer and accept only those. A vendor with none listed is not restricted. The list can also be imported (*Vendor products*).
-- **Flow:** Barista or Supervisor raises a milk indent (site, date, vendor, quantities) → Ops Head approves, one by one or several at once → vendor delivers → site GRN adds the stock and creates the vendor bill. There is no SCM step.
+- **Vendor products:** *Vendor master → Products supplied* lists what a vendor supplies. Once a vendor has products listed, POs, local purchases and site GRNs for that vendor offer and accept only those. A vendor with none listed is not restricted. The list can also be imported (*Vendor products*).
+- **Flow:** Barista or Supervisor raises a milk indent (site, date, and a quantity against any of the milk products) → Ops Head approves, one by one or several at once → vendor delivers → site GRN adds the stock and creates the vendor bill. There is no SCM step. Nobody picks a vendor on the indent: it is filled in when exactly one vendor supplies everything on it, and otherwise chosen on the site GRN, which then lists only that vendor's milks at their agreed rates.
 - **PDF list:** *Milk → Milk indents* downloads the list on approval, or later from the Approved tab for a chosen day and vendor, with totals per product.
 - Milk on a general indent or from the planner is moved to its own milk indent on submit.
 - **Milk reports:** daily consumption, ordered against received, purchases, stock, vendor bills and dues, and vendor payments, with the usual grouping, filters and CSV.

@@ -3,8 +3,8 @@ import type { PoolClient } from 'pg';
 import { q, one, tx, Where, nextDocNo } from '../lib/db.js';
 import { need, assertSite, siteFilters } from '../lib/auth.js';
 import { bad, date, forbidden, lines, must, num, today } from '../lib/http.js';
-import { assertVendorSupplies, audit, stockQty } from '../lib/stock.js';
-import { loadIndent, submitIndent } from './operations.js';
+import { audit, stockQty } from '../lib/stock.js';
+import { loadIndent, onlyVendorFor, submitIndent } from './operations.js';
 
 const r = Router();
 
@@ -15,12 +15,13 @@ r.get('/milk/indents', async (req, res) => {
   const st = String(req.query.status ?? '');
   if (st === 'APPROVED') w.add(`i.status IN ('APPROVED','PARTIAL','FULFILLED','CLOSED')`);
   else if (st) w.add('i.status = ?', st);
-  if (req.query.vendor_id) w.add('i.vendor_id = ?', num(req.query.vendor_id));
+  if (req.query.vendor_id) w.add('?::int = ANY(i.vendor_id || ARRAY(SELECT sr.vendor_id FROM site_receipts sr WHERE sr.indent_id=i.id))', num(req.query.vendor_id));
   if (req.query.from) w.add('i.required_date >= ?', date(req.query.from));
   if (req.query.to) w.add('i.required_date <= ?', date(req.query.to));
   res.json(await q(
     `SELECT i.id, i.indent_no, i.indent_date, i.required_date, i.status, i.current_stage, i.notes, i.site_id, i.vendor_id,
-            s.code site_code, s.name site_name, c.name client_name, v.name vendor_name, v.phone vendor_phone, v.address vendor_address,
+            s.code site_code, s.name site_name, c.name client_name,
+            COALESCE(v.name, (SELECT string_agg(DISTINCT rv.name, ', ') FROM site_receipts sr JOIN vendors rv ON rv.id=sr.vendor_id WHERE sr.indent_id=i.id)) vendor_name, v.phone vendor_phone, v.address vendor_address,
             u.name created_by_name, ap.name approved_by_name, l.lines, l.total_qty
      FROM indents i JOIN sites s ON s.id=i.site_id JOIN clients c ON c.id=s.client_id
      LEFT JOIN vendors v ON v.id=i.vendor_id LEFT JOIN users u ON u.id=i.created_by
@@ -33,9 +34,9 @@ r.get('/milk/indents', async (req, res) => {
      ${w.sql} ORDER BY i.required_date DESC, v.name NULLS LAST, s.code, i.id LIMIT 2000`, w.params));
 });
 
-/** Checks the vendor, date and products of a milk indent */
+/** Checks the date and products of a milk indent. The site does not choose a vendor: it is filled in when only one supplies
+ *  everything asked for, and otherwise chosen on the site GRN when the milk arrives. */
 async function readBody(c: PoolClient, body: any) {
-  const vendorId = must(num(body.vendor_id), 'Vendor');
   const day = must(date(body.required_date), 'Required date');
   if (day < today()) throw bad('Required date cannot be in the past');
   const ls = lines<any>(body.lines).map((l) => ({ item_id: Number(l.item_id), qty: Math.round(Number(l.qty) * 1000) / 1000 }));
@@ -44,9 +45,7 @@ async function readBody(c: PoolClient, body: any) {
   if (new Set(ids).size !== ids.length) throw bad('A milk product appears twice');
   const milk = await q<{ id: number }>('SELECT id FROM items WHERE id = ANY($1) AND is_milk AND active', [ids], c);
   if (milk.length !== ids.length) throw bad('Only milk products can go on a milk indent');
-  if (!(await one('SELECT 1 FROM vendors WHERE id=$1 AND active', [vendorId], c))) throw bad('Unknown vendor');
-  await assertVendorSupplies(c, vendorId, ids);
-  return { vendorId, day, ls };
+  return { vendorId: await onlyVendorFor(c, ids), day, ls };
 }
 
 async function saveLines(c: PoolClient, indentId: number, siteId: number, ls: { item_id: number; qty: number }[]) {

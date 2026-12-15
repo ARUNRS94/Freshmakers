@@ -28,22 +28,34 @@ export default function SiteGrnForm() {
   const qty = (v: unknown, uom?: string) => (milk ? litres(v) : plainQty(v, uom));
   // only vendors who supply something on this indent, plus the one it was ordered from
   const vendors = (lk?.vendors ?? []).filter((v) => v.id === d?.vendor_id || (d?.lines ?? []).some((l: any) => supplies(v, l.item_id))).sort((a, b) => Number(a.vendor_type !== 'REGULAR') - Number(b.vendor_type !== 'REGULAR'));
-  const vendor = vendorId || String(d?.vendor_id ?? vendors[0]?.id ?? '');
+  // with several possible vendors nobody is assumed, since a bill is raised in the vendor's name
+  const vendor = vendorId || String(d?.vendor_id ?? (vendors.length === 1 ? vendors[0].id : ''));
+  const chosen = vendors.find((v) => String(v.id) === vendor);
+  const shown: any[] = (d?.lines ?? []).filter((l: any) => !chosen || chosen.id === d.vendor_id || supplies(chosen, l.item_id));
 
   useEffect(() => {
     if (!d || !lk) return;
     setVals(Object.fromEntries(d.lines.map((l: any) => {
       const pending = Math.max(0, (l.qty_approved ?? l.qty_requested) - l.qty_fulfilled);
-      const std = l.vendor_rate ?? lk.items.find((i) => i.id === l.item_id)?.std_purchase_rate ?? 0;
+      const std = l.vendor_rates?.[vendor] ?? lk.items.find((i) => i.id === l.item_id)?.std_purchase_rate ?? 0;
       return [l.id, { q: pending ? String(Math.round(pending * 1000) / 1000) : '', r: String(std) }];
     })));
   }, [d, lk]);
 
-  const entered = Object.values(vals).filter((v) => Number(v.q) > 0).length;
+  // choosing the vendor brings in their agreed rates and keeps the quantities already typed
+  const pickVendor = (v: string) => {
+    setVendorId(v);
+    setVals((old) => Object.fromEntries((d?.lines ?? []).map((l: any) => {
+      const rate = l.vendor_rates?.[v] ?? lk?.items.find((i) => i.id === l.item_id)?.std_purchase_rate ?? 0;
+      return [l.id, { q: old[l.id]?.q ?? '', r: String(rate) }];
+    })));
+  };
+
+  const entered = shown.filter((l) => Number(vals[l.id]?.q) > 0).length;
   useUnsavedWarning(entered > 0 && !busy);
   if (!d) return error ? <ErrorBox>{error}</ErrorBox> : <Spinner />;
 
-  const total = d.lines.reduce((a: number, l: any) => a + Number(vals[l.id]?.q || 0) * Number(vals[l.id]?.r || 0), 0);
+  const total = shown.reduce((a: number, l: any) => a + Number(vals[l.id]?.q || 0) * Number(vals[l.id]?.r || 0), 0);
 
   const save = async () => {
     setErr('');
@@ -52,7 +64,7 @@ export default function SiteGrnForm() {
     setBusy(true);
     try {
       const r = await api<{ receipt_no: string }>(`/indents/${id}/receive`, { body: { vendor_id: Number(vendor), receipt_date: day, bill_no: billNo, photos,
-        lines: d.lines.filter((l: any) => Number(vals[l.id]?.q) > 0).map((l: any) => ({ indent_line_id: l.id, qty: Number(vals[l.id].q), rate: Number(vals[l.id].r || 0) })) } });
+        lines: shown.filter((l: any) => Number(vals[l.id]?.q) > 0).map((l: any) => ({ indent_line_id: l.id, qty: Number(vals[l.id].q), rate: Number(vals[l.id].r || 0) })) } });
       toast(`${r.receipt_no} saved. Stock added to the site.`);
       nav(`/indents/${id}`);
     } catch (e: any) {
@@ -71,7 +83,7 @@ export default function SiteGrnForm() {
           <ErrorBox>{err}</ErrorBox>
           <div className="entry-head">
             <div className="site">
-              <Select value={vendor} aria-label="Vendor" onChange={(e) => setVendorId(e.target.value)} options={vendors.map((v) => ({ value: v.id, label: v.name }))} />
+              <Select value={vendor} aria-label="Vendor" placeholder={vendor ? undefined : 'Vendor who delivered…'} onChange={(e) => pickVendor(e.target.value)} options={vendors.map((v) => ({ value: v.id, label: v.name }))} />
             </div>
             <Seg label="Day" value={day} onChange={setDay} options={[{ value: addDays(today(), -1), label: 'Yesterday' }, { value: today(), label: 'Today' }]} />
             <Input type="date" max={today()} value={day} onChange={(e) => setDay(e.target.value)} aria-label="Receipt date" />
@@ -82,7 +94,7 @@ export default function SiteGrnForm() {
             <table className="table">
               <thead><tr><th>Item</th><th className="ta-right">Approved</th><th className="ta-right">Received so far</th><th>Received now</th><th>{milk ? 'Rate per litre (₹)' : 'Rate (₹)'}</th><th className="ta-right">Amount</th></tr></thead>
               <tbody>
-                {d.lines.map((l: any) => {
+                {shown.map((l: any) => {
                   const v = vals[l.id] ?? { q: '', r: '' };
                   const up = (p: Partial<typeof v>) => setVals({ ...vals, [l.id]: { ...v, ...p } });
                   return (

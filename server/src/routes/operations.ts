@@ -79,6 +79,8 @@ r.get('/indents/:id', async (req, res) => {
   const [ls, approvals, dispatches, lps, pos] = await Promise.all([
     q(`SELECT l.*, it.code item_code, it.name item_name, it.uom, it.category, it.min_order_qty, it.is_milk,
               (SELECT rate FROM vendor_item_rates vr WHERE vr.vendor_id=$3 AND vr.item_id=l.item_id AND vr.effective_from<=$4 ORDER BY vr.effective_from DESC LIMIT 1) vendor_rate,
+              (SELECT json_object_agg(a.vendor_id, a.rate) FROM (SELECT DISTINCT ON (vr.vendor_id) vr.vendor_id, vr.rate FROM vendor_item_rates vr
+                 WHERE vr.item_id=l.item_id AND vr.effective_from<=$4 ORDER BY vr.vendor_id, vr.effective_from DESC) a) vendor_rates,
               COALESCE((SELECT SUM(qty) FROM stock_ledger x WHERE x.site_id=$2 AND x.item_id=l.item_id),0) site_stock,
               COALESCE((SELECT SUM(qty) FROM stock_ledger x WHERE x.warehouse_id IS NOT NULL AND x.item_id=l.item_id),0) wh_stock
        FROM indent_lines l JOIN items it ON it.id=l.item_id WHERE l.indent_id=$1 ORDER BY it.category, it.name`, [ind.id, ind.site_id, ind.vendor_id, today()]),
@@ -117,7 +119,7 @@ export async function submitIndent(c: PoolClient, ind: any, user: AuthUser) {
 }
 
 /** The vendor for milk raised from the planner, when exactly one is mapped to every product; otherwise left to choose */
-async function onlyVendorFor(c: PoolClient, itemIds: number[]): Promise<number | null> {
+export async function onlyVendorFor(c: PoolClient, itemIds: number[]): Promise<number | null> {
   const rows = await q<{ id: number }>(
     `SELECT v.id FROM vendors v JOIN vendor_items vi ON vi.vendor_id=v.id WHERE v.active AND vi.item_id = ANY($1) GROUP BY v.id HAVING COUNT(*) = $2`,
     [itemIds, itemIds.length], c);

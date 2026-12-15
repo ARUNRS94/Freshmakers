@@ -76,23 +76,25 @@ export function milkListPdf(list: any[]) {
   const rows = [...list].sort((a, b) => String(a.required_date).localeCompare(b.required_date) || String(a.vendor_name ?? '').localeCompare(b.vendor_name ?? '') || String(a.site_code).localeCompare(b.site_code));
   const uniq = (f: (r: any) => any) => [...new Set(rows.map(f).filter(Boolean))] as string[];
   const days = uniq((r) => r.required_date);
-  const oneVendor = uniq((r) => r.vendor_id ?? 'none').length === 1 && rows[0].vendor_name ? rows[0] : null;
+  const oneVendor = uniq((r) => r.vendor_id ?? 'none').length === 1 && rows[0].vendor_id ? rows[0] : null;
+  // the vendor is often only known when the milk arrives
+  const showVendor = !oneVendor && rows.some((r) => r.vendor_id);
   const dayText = days.length === 1 ? fmtDate(days[0]) : `${fmtDate(days[0])} to ${fmtDate(days[days.length - 1])}`;
   const no = rows.length === 1 ? rows[0].indent_no : `MILK-LIST-${days[0]}`;
   return downloadPdf({
     title: rows.length === 1 ? 'MILK INDENT' : 'MILK INDENT LIST', number: no, date: fmtDate(new Date().toLocaleDateString('en-CA')),
     parties: [
-      { label: 'Vendor', lines: oneVendor ? [oneVendor.vendor_name, oneVendor.vendor_address, oneVendor.vendor_phone && `Ph: ${oneVendor.vendor_phone}`] : ['All vendors'] },
+      ...(oneVendor ? [{ label: 'Vendor', lines: [oneVendor.vendor_name, oneVendor.vendor_address, oneVendor.vendor_phone && `Ph: ${oneVendor.vendor_phone}`] }] : []),
       { label: 'Needed on', lines: [dayText, `${uniq((r) => r.site_id).length} site(s), ${rows.length} indent(s)`] },
     ],
     meta: [['Approved by', uniq((r) => r.approved_by_name).join(', ')]],
-    columns: [{ header: '#' }, ...(days.length > 1 ? [{ header: 'Needed on' }] : []), { header: 'Indent' }, { header: 'Site' }, ...(oneVendor ? [] : [{ header: 'Vendor' }]),
+    columns: [{ header: '#' }, ...(days.length > 1 ? [{ header: 'Needed on' }] : []), { header: 'Indent' }, { header: 'Site' }, ...(showVendor ? [{ header: 'Vendor' }] : []),
       { header: 'Milk' }, { header: 'Quantity', align: 'right' as const, nowrap: true }, { header: 'Total', align: 'right' as const, nowrap: true }],
     // one row per milk, so a long name that wraps stays beside its own quantity
     rows: rows.flatMap((r, i) => {
       const ls = (r.lines ?? []).filter((l: any) => Number(l.qty) > 0);
       const head = [i + 1, ...(days.length > 1 ? [fmtDate(r.required_date)] : []), r.indent_no, [r.site_code, r.site_name, r.client_name].filter(Boolean).join(' - ') + (r.notes ? `\nNote: ${r.notes}` : ''),
-        ...(oneVendor ? [] : [r.vendor_name ?? 'Not chosen'])];
+        ...(showVendor ? [r.vendor_id ? r.vendor_name : ''] : [])];
       return (ls.length ? ls : [{ item_name: 'None', qty: 0 }]).map((l: any, k: number) =>
         [...(k ? head.map(() => '') : head), l.item_name, litres(l.qty), k ? '' : litres(r.total_qty)]);
     }),

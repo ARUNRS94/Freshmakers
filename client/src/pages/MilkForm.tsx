@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, qs } from '../lib/api';
 import { useApi, useLookups, useSite, useUnsavedWarning } from '../lib/hooks';
-import { addDays, fmtDate, litres, supplies, today } from '../lib/format';
+import { addDays, fmtDate, litres, today } from '../lib/format';
 import { Card, ErrorBox, PageHeader, Spinner, useToast } from '../components/ui';
-import { Field, Input, Select } from '../components/Form';
+import { Field, Input } from '../components/Form';
 import { Seg, SiteSelect } from '../components/QuickEntry';
 import { LitreInput } from '../components/LitreInput';
 
-/** Daily milk order for one site: choose the vendor, then litres and millilitres of each milk they supply */
+/** Daily milk order for one site: litres and millilitres of each type of milk */
 export default function MilkForm() {
   const { id } = useParams();
   const nav = useNavigate();
@@ -18,7 +18,6 @@ export default function MilkForm() {
   const [siteId, chooseSite] = useSite(siteOverride);
   const tomorrow = addDays(today(), 1);
   const [day, setDay] = useState(tomorrow);
-  const [pickedVendor, setPickedVendor] = useState('');
   const [qtys, setQtys] = useState<Record<number, string>>({});
   const [notes, setNotes] = useState('');
   const [plan, setPlan] = useState<Record<number, any>>({});
@@ -30,7 +29,6 @@ export default function MilkForm() {
     api(`/indents/${id}`).then((d) => {
       setSiteOverride(String(d.site_id));
       setDay(d.required_date < today() ? addDays(today(), 1) : d.required_date);
-      setPickedVendor(d.vendor_id ? String(d.vendor_id) : '');
       setNotes(d.notes ?? '');
       setQtys(Object.fromEntries(d.lines.map((l: any) => [l.item_id, String(l.qty_requested)])));
     }).catch((e) => setErr(e.message));
@@ -47,13 +45,7 @@ export default function MilkForm() {
   const same = (already.data ?? []).filter((x) => String(x.id) !== id && !['REJECTED', 'CANCELLED'].includes(x.status));
 
   const milk = (lk?.items ?? []).filter((i) => i.is_milk);
-  // vendors mapped to milk first, then vendors with no products listed yet; vendors of other goods are left out
-  const vendors = (lk?.vendors ?? []).filter((v) => milk.some((m) => supplies(v, m.id))).sort((a, b) => Number(!a.item_ids.length) - Number(!b.item_ids.length));
-  const mapped = vendors.filter((v) => v.item_ids.length);
-  const vendorId = pickedVendor || (mapped.length === 1 ? String(mapped[0].id) : '');
-  const vendor = vendors.find((v) => String(v.id) === vendorId);
-  const products = vendor ? milk.filter((m) => supplies(vendor, m.id)) : [];
-  const picked = products.filter((p) => Number(qtys[p.id]) > 0);
+  const picked = milk.filter((p) => Number(qtys[p.id]) > 0);
   const total = picked.reduce((a, p) => a + Number(qtys[p.id]), 0);
   useUnsavedWarning(picked.length > 0 && !busy);
 
@@ -62,11 +54,10 @@ export default function MilkForm() {
   const save = async (submit: boolean) => {
     setErr('');
     if (!siteId) return fail('Choose a site');
-    if (!vendor) return fail('Choose the milk vendor');
     if (!picked.length) return fail('Enter a quantity for at least one milk product');
     setBusy(true);
     try {
-      const body = { site_id: Number(siteId), vendor_id: vendor.id, required_date: day, notes, submit, lines: picked.map((p) => ({ item_id: p.id, qty: Number(qtys[p.id]) })) };
+      const body = { site_id: Number(siteId), required_date: day, notes, submit, lines: picked.map((p) => ({ item_id: p.id, qty: Number(qtys[p.id]) })) };
       const r = id ? (await api(`/milk/indents/${id}`, { method: 'PUT', body }), { id }) : await api<{ id: number }>('/milk/indents', { body });
       toast(submit ? 'Milk indent sent to the Ops Head' : 'Draft saved');
       nav(`/indents/${r.id}`);
@@ -79,7 +70,7 @@ export default function MilkForm() {
   if (!lk) return <Spinner />;
   return (
     <>
-      <PageHeader title={id ? 'Edit milk indent' : 'New milk indent'} subtitle="Choose the vendor, then enter litres and millilitres for each milk." back="/milk" />
+      <PageHeader title={id ? 'Edit milk indent' : 'New milk indent'} subtitle="Enter litres and millilitres for each milk you need." back="/milk" />
       <Card>
         <div className="stack" style={{ gap: '.75rem' }}>
           <ErrorBox>{err}</ErrorBox>
@@ -90,20 +81,13 @@ export default function MilkForm() {
           </div>
           {same.length > 0 && (
             <div className="alert-box warn">Milk is already indented for this site on {fmtDate(day)}:{' '}
-              {same.map((x, i) => <span key={x.id}>{i > 0 && ', '}<Link to={`/indents/${x.id}`}>{x.indent_no}</Link> ({x.vendor_name ?? 'no vendor'}, {litres(x.total_qty)})</span>)}. A new one is added on top of it.</div>
+              {same.map((x, i) => <span key={x.id}>{i > 0 && ', '}<Link to={`/indents/${x.id}`}>{x.indent_no}</Link> ({litres(x.total_qty)})</span>)}. A new one is added on top of it.</div>
           )}
           {!milk.length ? (
             <div className="alert-box info">No milk products yet. In Item master, add each type of milk with unit LTR and tick <strong>Milk product</strong>.</div>
-          ) : !vendors.length ? (
-            <div className="alert-box info">No vendor supplies milk yet. In Vendor master, add the milk under <strong>Products supplied</strong>.</div>
           ) : (
-            <Field label="Vendor" required hint={vendor && !vendor.item_ids.length ? 'No products are listed for this vendor, so every milk is shown. List them in Vendor master.' : undefined}>
-              <Select value={vendorId} placeholder="Select vendor…" onChange={(e) => setPickedVendor(e.target.value)} options={vendors.map((v) => ({ value: v.id, label: v.name }))} />
-            </Field>
-          )}
-          {vendor && (
             <div className="sheet">
-              {products.map((p) => {
+              {milk.map((p) => {
                 const s = plan[p.id];
                 const on = Number(qtys[p.id]) > 0;
                 const set = (v: string) => setQtys((q) => ({ ...q, [p.id]: v }));

@@ -84,7 +84,7 @@ export default function MilkIndents() {
               <label className="check" onClick={(e: React.MouseEvent) => e.stopPropagation()}><input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Select ${r.indent_no}`} /></label>) }] : []),
             { key: 'indent_no', label: 'Indent', primary: true },
             { key: 'site_name', label: 'Site', render: (r) => <span>{r.site_code} - {r.site_name}<br /><span className="muted small">{r.client_name}</span></span> },
-            { key: 'vendor_name', label: 'Vendor', render: (r) => r.vendor_name ?? <span className="text-warn">Not chosen</span> },
+            { key: 'vendor_name', label: 'Vendor', render: (r) => r.vendor_name ?? <span className="muted">On delivery</span> },
             { key: 'lines', label: 'Milk', value: (r) => (r.lines ?? []).map((l: any) => `${l.item_name} ${litres(l.qty)}`).join('; '),
               render: (r) => <span>{(r.lines ?? []).map((l: any) => <span key={l.item_id} style={{ display: 'block' }}>{l.item_name} <strong>{litres(l.qty)}</strong></span>)}</span> },
             { key: 'total_qty', label: 'Total', align: 'right', render: (r) => litres(r.total_qty) },

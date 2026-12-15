@@ -74,7 +74,7 @@ export default function IndentDetail() {
         <div className="stats">
           <Stat label="Required by">{fmtDate(d.required_date)}</Stat>
           <Stat label="Raised">{fmtDate(d.indent_date)} · {d.created_by_name}</Stat>
-          {milk ? <Stat label="Vendor">{d.vendor_name ?? 'Not chosen'}</Stat> : <Stat label="Priority"><Badge>{d.priority}</Badge></Stat>}
+          {milk ? <Stat label="Vendor">{d.vendor_name ?? ([...new Set((d.site_receipts ?? []).map((r: any) => r.vendor_name))].join(', ') || 'Chosen on delivery')}</Stat> : <Stat label="Priority"><Badge>{d.priority}</Badge></Stat>}
           <Stat label="Awaiting">{d.current_stage ? ROLE_LABEL[d.current_stage] : isOpen ? (milk ? 'Delivery (site GRN)' : 'Supply Chain (fulfilment)') : '—'}</Stat>
         </div>
         <div className="chain" style={{ marginTop: '1rem' }}>
