@@ -3,12 +3,12 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, qs } from '../lib/api';
 import { useApi, useLookups, useSite, useUnsavedWarning } from '../lib/hooks';
 import { addDays, fmtDate, litres, today } from '../lib/format';
-import { Card, ErrorBox, PageHeader, Spinner, useToast } from '../components/ui';
+import { Card, ErrorBox, Icon, PageHeader, Spinner, useToast } from '../components/ui';
 import { Field, Input } from '../components/Form';
 import { Seg, SiteSelect } from '../components/QuickEntry';
-import { LitreInput } from '../components/LitreInput';
+import { LitreStepper } from '../components/LitreStepper';
 
-/** Daily milk order for one site: litres and millilitres of each type of milk */
+/** Daily milk order for one site: add each milk from the list, then its quantity */
 export default function MilkForm() {
   const { id } = useParams();
   const nav = useNavigate();
@@ -18,7 +18,7 @@ export default function MilkForm() {
   const [siteId, chooseSite] = useSite(siteOverride);
   const tomorrow = addDays(today(), 1);
   const [day, setDay] = useState(tomorrow);
-  const [qtys, setQtys] = useState<Record<number, string>>({});
+  const [rows, setRows] = useState<{ id: number; q: string }[]>([]); // in the order they were added
   const [notes, setNotes] = useState('');
   const [plan, setPlan] = useState<Record<number, any>>({});
   const [err, setErr] = useState('');
@@ -30,7 +30,7 @@ export default function MilkForm() {
       setSiteOverride(String(d.site_id));
       setDay(d.required_date < today() ? addDays(today(), 1) : d.required_date);
       setNotes(d.notes ?? '');
-      setQtys(Object.fromEntries(d.lines.map((l: any) => [l.item_id, String(l.qty_requested)])));
+      setRows(d.lines.map((l: any) => ({ id: l.item_id, q: String(l.qty_requested) })));
     }).catch((e) => setErr(e.message));
   }, [id]);
 
@@ -46,8 +46,9 @@ export default function MilkForm() {
 
   // every active milk product, in stock or not: the vendor brings it to the site
   const milk = (lk?.items ?? []).filter((i) => i.is_milk).sort((a, b) => a.name.localeCompare(b.name));
-  const picked = milk.filter((p) => Number(qtys[p.id]) > 0);
-  const total = picked.reduce((a, p) => a + Number(qtys[p.id]), 0);
+  const picked = rows.flatMap((r) => { const p = milk.find((m) => m.id === r.id); return p ? [{ p, q: r.q }] : []; });
+  const left = milk.filter((m) => !rows.some((r) => r.id === m.id));
+  const total = picked.reduce((a, r) => a + Number(r.q || 0), 0);
   useUnsavedWarning(picked.length > 0 && !busy);
 
   // Save sits below the list, so the box at the top may be out of view
@@ -55,10 +56,12 @@ export default function MilkForm() {
   const save = async (submit: boolean) => {
     setErr('');
     if (!siteId) return fail('Choose a site');
-    if (!picked.length) return fail('Enter a quantity for at least one milk product');
+    if (!picked.length) return fail('Select at least one milk product');
+    const empty = picked.find((r) => !(Number(r.q) > 0));
+    if (empty) return fail(`Enter a quantity for ${empty.p.name}, or remove it`);
     setBusy(true);
     try {
-      const body = { site_id: Number(siteId), required_date: day, notes, submit, lines: picked.map((p) => ({ item_id: p.id, qty: Number(qtys[p.id]) })) };
+      const body = { site_id: Number(siteId), required_date: day, notes, submit, lines: picked.map((r) => ({ item_id: r.p.id, qty: Number(r.q) })) };
       const r = id ? (await api(`/milk/indents/${id}`, { method: 'PUT', body }), { id }) : await api<{ id: number }>('/milk/indents', { body });
       toast(submit ? 'Milk indent sent to the Ops Head' : 'Draft saved');
       nav(`/indents/${r.id}`);
@@ -71,7 +74,7 @@ export default function MilkForm() {
   if (!lk) return <Spinner />;
   return (
     <>
-      <PageHeader title={id ? 'Edit milk indent' : 'New milk indent'} subtitle="Enter litres and millilitres for each milk you need." back="/milk" />
+      <PageHeader title={id ? 'Edit milk indent' : 'New milk indent'} subtitle="Select each milk you need and set its quantity." back="/milk" />
       <Card>
         <div className="stack" style={{ gap: '.75rem' }}>
           <ErrorBox>{err}</ErrorBox>
@@ -87,21 +90,33 @@ export default function MilkForm() {
           {!milk.length ? (
             <div className="alert-box info">No milk products yet. In Item master, add each type of milk with unit LTR and tick <strong>Milk product</strong>.</div>
           ) : (
-            <div className="sheet">
-              {milk.map((p) => {
-                const s = plan[p.id];
-                const on = Number(qtys[p.id]) > 0;
-                const set = (v: string) => setQtys((q) => ({ ...q, [p.id]: v }));
-                return (
-                  <div key={p.id} className={`sheet-row ${on ? 'picked' : ''}`}>
-                    <div className="sheet-item"><strong>{p.name}</strong>
-                      {s && <div className="sheet-info">In stock {litres(s.stock)} · uses {litres(s.avg_daily_use)} a day</div>}</div>
-                    {!on && s?.suggested_qty > 0 && <button type="button" className="chip chip-add" onClick={() => set(String(s.suggested_qty))}>Add {litres(s.suggested_qty)}</button>}
-                    <div className="sheet-qty"><LitreInput label={p.name} value={qtys[p.id] ?? ''} onChange={set} /></div>
-                  </div>
-                );
-              })}
-            </div>
+            <>
+              {left.length > 0 && (
+                <Field label={rows.length ? 'Add another milk' : 'Milk product'}>
+                  <select className="input" value="" onChange={(e) => e.target.value && setRows((r) => [...r, { id: Number(e.target.value), q: '' }])}>
+                    <option value="">Select milk to add…</option>
+                    {left.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </Field>
+              )}
+              {picked.length > 0 && (
+                <div className="sheet">
+                  {picked.map(({ p, q }) => {
+                    const s = plan[p.id];
+                    const set = (v: string) => setRows((r) => r.map((x) => (x.id === p.id ? { ...x, q: v } : x)));
+                    return (
+                      <div key={p.id} className={`sheet-row milk-row ${Number(q) > 0 ? 'picked' : ''}`}>
+                        <div className="sheet-item"><strong>{p.name}</strong>
+                          {s && <div className="sheet-info">In stock {litres(s.stock)} · uses {litres(s.avg_daily_use)} a day</div>}</div>
+                        {!(Number(q) > 0) && s?.suggested_qty > 0 && <button type="button" className="chip chip-add" onClick={() => set(String(s.suggested_qty))}>Suggested {litres(s.suggested_qty)}</button>}
+                        <LitreStepper label={p.name} value={q} onChange={set} />
+                        <button type="button" className="icon-btn danger" aria-label={`Remove ${p.name}`} onClick={() => setRows((r) => r.filter((x) => x.id !== p.id))}><Icon name="x" size={16} /></button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
           <Field label="Note (optional)"><Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Delivery time, event…" /></Field>
         </div>
