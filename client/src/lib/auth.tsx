@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api, tokenStore } from './api';
+import { api, ApiError, tokenStore } from './api';
 import { clearLookups } from './hooks';
 
 export type Level = 'view' | 'edit';
@@ -21,6 +21,9 @@ export interface User {
 interface AuthCtx {
   user: User | null;
   ready: boolean;
+  /** set when the app could not start because the server was out of reach; the person is still signed in */
+  offline: string;
+  retry: () => void;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
   changePassword: (current: string, next: string) => Promise<void>;
@@ -35,6 +38,7 @@ const Ctx = createContext<AuthCtx>(null as unknown as AuthCtx);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
+  const [offline, setOffline] = useState('');
 
   const logout = useCallback(() => {
     tokenStore.set(null);
@@ -42,17 +46,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
+  const start = useCallback(() => {
+    if (!tokenStore.get()) return setReady(true);
+    setReady(false);
+    setOffline('');
+    api<User>('/auth/me')
+      .then(setUser)
+      // only a refused sign-in ends the session; a dropped connection must not sign anyone out
+      .catch((e: ApiError) => (e.status === 401 ? tokenStore.set(null) : setOffline(e.message)))
+      .finally(() => setReady(true));
+  }, []);
+
   useEffect(() => {
     const onLogout = () => logout();
     window.addEventListener('fm:logout', onLogout);
-    if (tokenStore.get()) {
-      api<User>('/auth/me')
-        .then(setUser)
-        .catch(() => tokenStore.set(null))
-        .finally(() => setReady(true));
-    } else setReady(true);
+    start();
     return () => window.removeEventListener('fm:logout', onLogout);
-  }, [logout]);
+  }, [logout, start]);
 
   const login = async (email: string, password: string) => {
     const r = await api<{ token: string; user: User }>('/auth/login', { body: { login: email, password } });
@@ -70,7 +80,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const allowed = useCallback((module: string, level: Level = 'view') => !!user && (user.role === 'ADMIN' || !!user.access[module]?.[level]), [user]);
   const isRole = useCallback((...roles: string[]) => !!user && (user.role === 'ADMIN' || roles.includes(user.role)), [user]);
 
-  return <Ctx.Provider value={{ user, ready, login, logout, changePassword, allowed, isRole }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, ready, offline, retry: start, login, logout, changePassword, allowed, isRole }}>{children}</Ctx.Provider>;
 }
 
 export const useAuth = () => useContext(Ctx);

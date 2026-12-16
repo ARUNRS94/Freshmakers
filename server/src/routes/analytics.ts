@@ -228,6 +228,11 @@ r.get('/alerts', async (req, res) => {
     if (n.n) alerts.unshift({ type: 'ACTION', severity: 'high', title: `${n.n} indent${n.n > 1 ? 's' : ''} need your action`,
       detail: u.role === 'WAREHOUSE_EXEC' ? 'Approved indents waiting for a delivery challan' : 'Waiting for your approval', link: '/indents?awaiting_me=true' });
   }
+  if (hasAccess(u, 'problems')) {
+    const n = await one<{ n: number; reported: number }>(`SELECT COUNT(*)::int n, COUNT(*) FILTER (WHERE source='REPORT')::int reported FROM problem_log WHERE resolved_at IS NULL AND last_at > now() - INTERVAL '30 days'`);
+    if (n!.n) alerts.push({ type: 'PROBLEMS', severity: n!.reported ? 'high' : 'medium', title: `${n!.n} open problem${n!.n > 1 ? 's' : ''} in the app`,
+      detail: n!.reported ? `${n!.reported} reported by staff` : 'Errors the app caught by itself', link: '/problems' });
+  }
   if (hasAccess(u, 'dc_approve', 'edit')) {
     const n = await one<{ n: number }>(`SELECT COUNT(*)::int n FROM dispatches WHERE status='PENDING_APPROVAL'`);
     if (n!.n) alerts.unshift({ type: 'ACTION', severity: 'high', title: `${n!.n} delivery challan${n!.n > 1 ? 's' : ''} to approve`,

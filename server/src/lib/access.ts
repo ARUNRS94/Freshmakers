@@ -56,6 +56,7 @@ export const MODULES = [
   { key: 'hierarchy', label: 'Hierarchy map', group: 'Administration', view: ['OPS_HEAD', 'CBO', 'SCM'], edit: [] },
   { key: 'settings', label: 'Indent approval chain', group: 'Administration', edit: [] },
   { key: 'audit', label: 'Audit log', group: 'Administration', view: [] },
+  { key: 'problems', label: 'Problem log (errors and reports)', group: 'Administration', view: [], edit: [] },
 ] as const satisfies readonly ModuleDef[];
 
 export type ModuleKey = (typeof MODULES)[number]['key'];
@@ -113,4 +114,5 @@ export const VIEW_GATES: Gate[] = [
   { path: '/hierarchy', module: 'hierarchy' },
   { path: '/roles', module: 'users' },
   { path: '/audit', module: 'audit' },
+  { path: '/problems', module: 'problems' },
 ];

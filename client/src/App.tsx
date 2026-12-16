@@ -37,10 +37,20 @@ const Hierarchy = lazy(() => import('./pages/Hierarchy'));
 const MyAttendance = lazy(() => import('./pages/MyAttendance'));
 const SiteGrnForm = lazy(() => import('./pages/SiteGrnForm'));
 const AuditLog = lazy(() => import('./pages/AuditLog'));
+const Problems = lazy(() => import('./pages/Problems'));
 
 export default function App() {
-  const { user, ready, allowed } = useAuth();
+  const { user, ready, offline, retry, allowed } = useAuth();
   if (!ready) return <Spinner label="Starting…" />;
+  if (!user && offline) return (
+    <div className="login-wrap" style={{ gridTemplateColumns: '1fr', padding: '1rem' }}>
+      <div className="card card-body stack" style={{ maxWidth: 420, margin: 'auto' }} role="alert">
+        <h3>Fresh Maker could not start</h3>
+        <p className="muted">{offline}</p>
+        <div><button className="btn" onClick={retry}>Try again</button></div>
+      </div>
+    </div>
+  );
   if (!user) return <Login />;
   if (user.must_change_password) return <ChangePasswordPage />;
   const home = user.role === 'VENDOR' ? <Navigate to="/purchase-orders" replace /> : allowed('dashboard') ? <Dashboard /> : <Navigate to="/alerts" replace />;
@@ -77,6 +87,7 @@ export default function App() {
         <Route path="attendance" element={<Attendance />} />
         <Route path="my-attendance" element={<MyAttendance />} />
         <Route path="audit" element={<AuditLog />} />
+        <Route path="problems" element={<Problems />} />
         <Route path="employees" element={<Employees />} />
         <Route path="reports" element={<Reports key="all" />} />
         <Route path="masters" element={<MastersHub />} />

@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { actor, one, q, Where } from './db.js';
 import { forbidden, HttpError } from './http.js';
+import { log, PRODUCTION } from './log.js';
 import { MODULES, VIEW_GATES, type Level, type ModuleKey } from './access.js';
 
 /** A role code from the roles table. Built-in codes also drive workflow, such as approval stages. */
@@ -36,6 +37,10 @@ declare global {
 }
 
 const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+// anyone could sign in as anyone with a secret that is published in the code, so production will not start on one
+if (PRODUCTION && ['dev-secret-change-me', 'change-me-to-a-long-random-string'].includes(SECRET))
+  throw new Error('JWT_SECRET is not set. Add a long random value to the server environment variables.');
+if (PRODUCTION && SECRET.length < 32) log('warn', 'weak_jwt_secret', { hint: 'Use a JWT_SECRET of at least 32 random characters' });
 /** The token carries the session version it was issued under, so a password change can end it */
 export const signToken = (userId: number, version: number) => jwt.sign({ uid: userId, v: version }, SECRET, { expiresIn: '12h' });
 
@@ -86,6 +91,15 @@ export async function loadUser(id: number): Promise<AuthUser | undefined> {
   delete u.scope;
   delete u.employee_active;
   return { ...u, siteIds, access };
+}
+
+/** Who a request is from, for logging only: it does not check that the account is still active */
+export function tokenUserId(req: Request): number | null {
+  try {
+    return (jwt.verify(String(req.headers.authorization).slice(7), SECRET) as { uid: number }).uid;
+  } catch {
+    return null;
+  }
 }
 
 /** All someone with a temporary password can do */

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
+    "test": "tsx --test test/app.test.ts",
     "start": "node dist/src/index.js",
     "db:migrate": "tsx db/migrate.ts",
     "db:seed": "tsx db/seed.ts",

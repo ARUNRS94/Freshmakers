@@ -124,7 +124,7 @@ export default function MilkForm() {
       <div className="action-bar">
         <span className="small grow"><strong>Total {litres(total)}</strong> <span className="muted">· {picked.length} {picked.length === 1 ? 'product' : 'products'}</span></span>
         <button className="btn btn-ghost" disabled={busy} onClick={() => save(false)}>Save draft</button>
-        <button className="btn" disabled={busy} onClick={() => save(true)}>{busy ? 'Saving…' : 'Submit for approval'}</button>
+        <button className="btn" disabled={busy} onClick={() => save(true)}>{busy ? 'Saving…' : 'Submit indent'}</button>
       </div>
     </>
   );

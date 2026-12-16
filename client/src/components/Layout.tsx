@@ -6,6 +6,8 @@ import { readTheme, saveTheme, type Theme } from '../lib/theme';
 import { Icon, Spinner, useToast } from './ui';
 import { Modal } from './Form';
 import { ErrorBoundary } from './ErrorBoundary';
+import { ReportProblem } from './ReportProblem';
+import { step } from '../lib/log';
 import { ChangePasswordForm } from '../pages/ChangePassword';
 
 interface NavItem { to: string; label: string; icon: string; module?: string; level?: Level; any?: string[]; needsEmployee?: boolean }
@@ -77,6 +79,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { to: '/masters/hierarchy', label: 'Hierarchy map', icon: 'tree', module: 'hierarchy' },
     { to: '/masters/users', label: 'Users, roles & access', icon: 'settings', module: 'users' },
     { to: '/audit', label: 'Audit log', icon: 'file', module: 'audit' },
+    { to: '/problems', label: 'Problem log', icon: 'alert', module: 'problems' },
   ] },
 ];
 
@@ -106,10 +109,14 @@ export function Layout() {
   const { user, logout, allowed } = useAuth();
   const [open, setOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const toast = useToast();
   const loc = useLocation();
   const alerts = useApi<any[]>('/alerts');
-  useEffect(() => setOpen(false), [loc.pathname]);
+  useEffect(() => {
+    setOpen(false);
+    step('page', loc.pathname);
+  }, [loc.pathname]);
   // refresh alert count every 2 minutes
   useEffect(() => {
     const t = setInterval(alerts.reload, 120000);
@@ -149,6 +156,10 @@ export function Layout() {
               </div>
             );
           })}
+          <div className="nav-group">
+            <div className="nav-group-label">Help</div>
+            <button type="button" className="nav-link" onClick={() => { setOpen(false); setReportOpen(true); }}><Icon name="alert" /> <span>Report a problem</span></button>
+          </div>
         </nav>
         <div className="sidebar-user">
           <div className="avatar">{user.name.split(' ').map((p) => p[0]).slice(0, 2).join('')}</div>
@@ -163,6 +174,7 @@ export function Layout() {
       <Modal open={pwOpen} onClose={() => setPwOpen(false)} title="Change password">
         <ChangePasswordForm onDone={() => { setPwOpen(false); toast('Password changed. You are signed out on other devices.'); }} />
       </Modal>
+      <ReportProblem open={reportOpen} onClose={() => setReportOpen(false)} />
       {open && <div className="scrim" onClick={() => setOpen(false)} />}
 
       <div className="main">

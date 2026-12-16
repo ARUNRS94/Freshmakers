@@ -28,7 +28,9 @@ npm run dev:server                        # API on http://localhost:4000
 npm run dev:client                        # app on http://localhost:5173 (proxies /api)
 ```
 
-Production: `npm run build && npm start`. One Node process serves the API and the built app on `PORT`.
+Tests: `npm test` runs the API end to end against a throwaway local database (`<your database>_test`, created and dropped each time). It refuses to run against a database that is not on this machine.
+
+Production: `npm run build && npm start`. One Node process serves the API and the built app on `PORT`. See *Running in production* for the settings it needs.
 
 **Demo logins** (password `Fresh@123`): `barista`, `manager`, `supervisor`, `opshead`, `cbo`, `scm`, `finance`, `vendor`, `admin` — all `@freshmakers.in`. The login screen has one-tap buttons for each.
 
@@ -108,6 +110,26 @@ Each **item category** has a supply route. An indent that mixes routes is split 
 - Milk on a general indent or from the planner is moved to its own milk indent on submit.
 - **Milk reports:** daily consumption, ordered against received, purchases, stock, vendor bills and dues, and vendor payments, with the usual grouping, filters and CSV.
 
+## Problems and logs
+- **Report a problem** (at the bottom of the menu, for everyone) sends a description together with the page, the last 30 steps in the app and the device. The person gets an 8-character reference.
+- **Problem log** (*Setup → Problem log*) lists those reports, screens that crashed and server errors. Every unexpected error shows the person a reference; search for it there to see who, where, what was sent and the technical detail. Use *Copy details* to pass it to a developer, then *Mark resolved* with a note. Open problems also appear under Alerts. Only admins see it unless another role is given access.
+- Repeats of the same problem for the same person within a day are counted on one row. Entries are kept for 120 days. Passwords, tokens and photos are removed before anything is saved.
+- **Server log:** one JSON line per request (reference, person, role, path, status, time taken), plus sign-ins, slow requests (over 3 seconds) and errors. On Vercel, open the server project → Logs and search for the reference. Vercel keeps these for a limited time; the Problem log is the lasting record.
+
+## Running in production
+| Server setting | |
+|---|---|
+| `DATABASE_URL` | Required. The PostgreSQL connection string |
+| `JWT_SECRET` | Required. A long random value (32 characters or more). The server will not start with the example value. Changing it signs everyone out |
+| `CORS_ORIGIN` | The app's address, or several separated by commas |
+| `LOG_LEVEL` | `debug`, `info` (default), `warn` or `error` |
+
+- **Releasing:** run `npm --prefix server run db:migrate` against the live database first, then push. Migrations can be run again safely.
+- **Health check:** `GET /api/health` returns the running version and database response time, or 503 when the database cannot be reached. Point an uptime monitor at it.
+- **Region:** `server/vercel.json` runs the server in Sydney (`syd1`), next to the database. Change it if the database moves.
+- **Content security policy:** `client/vercel.json` limits what the app may load. A new outside script, font or image source has to be added there.
+- **Backups:** the app does not make its own. Use the database host's restore feature and check how far back your plan allows.
+
 ## Key business rules
 - **Approval chain** (default Ops Head; configurable under *Users, roles & access*): stages at or below the raiser's role are skipped, and direct-from-vendor indents also need the SCM Manager (milk does not; it stops at the Ops Head). Approvers can reduce quantities, reject (a reason is required) or send back to draft. Status moves to Partial or Fulfilled automatically.
 - **Stock** is the sum of `stock_ledger` movements: OPENING, GRN, LOCAL_PURCHASE, DISPATCH_OUT/IN, CONSUMPTION, WASTAGE, ADJUSTMENT, TRANSFER_OUT/IN.
@@ -115,4 +137,4 @@ Each **item category** has a supply route. An indent that mixes routes is split 
 - **Client billing** uses the client-specific rate on the dispatch date. If there is none, MRP is used for MRP goods and the standard sell rate otherwise.
 
 ## API overview (all under `/api`, JWT bearer auth)
-`auth/login`, `auth/me` · `lookups` · CRUD: `regions`, `clients`, `sites`, `warehouses`, `items`, `vendors`, `vendor-rates`, `client-rates`, `employees`, `deployments`, `users`, `site-item-settings`, `settings` · `stock`, `stock/ledger`, `consumption(/sheet)`, `stock-counts`, `transfers`, `planner` · `indents` (+ `/:id/submit|approve|reject|send-back|cancel|close`) · `milk/indents`, `milk/approve` · `purchase-orders` (+ `/:id/grn|ack|cancel|close`) · `local-purchases` · `dispatches` (+ `/:id/receive|cancel`) · `finance/vendor-bills|vendor-payments|client-invoices|client-receipts|ageing` · `attendance(/sheet|/summary)`, `deployment-gaps` · `dashboard`, `alerts`, `reports/:key` · `master-data` (+ `/:key/template|export|import`)
+`auth/login`, `auth/me` · `lookups` · CRUD: `regions`, `clients`, `sites`, `warehouses`, `items`, `vendors`, `vendor-rates`, `client-rates`, `employees`, `deployments`, `users`, `site-item-settings`, `settings` · `stock`, `stock/ledger`, `consumption(/sheet)`, `stock-counts`, `transfers`, `planner` · `indents` (+ `/:id/submit|approve|reject|send-back|cancel|close`) · `milk/indents`, `milk/approve` · `purchase-orders` (+ `/:id/grn|ack|cancel|close`) · `local-purchases` · `dispatches` (+ `/:id/receive|cancel`) · `finance/vendor-bills|vendor-payments|client-invoices|client-receipts|ageing` · `attendance(/sheet|/summary)`, `deployment-gaps` · `dashboard`, `alerts`, `reports/:key` · `master-data` (+ `/:key/template|export|import`) · `problems`, `client-errors`, `health`

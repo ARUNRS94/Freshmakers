@@ -116,7 +116,7 @@ export default function IndentForm() {
       <div className="action-bar">
         <span className="muted small grow">{count} {count === 1 ? 'item' : 'items'} added</span>
         <button className="btn btn-ghost" disabled={busy} onClick={() => submit(false)}>Save draft</button>
-        <button className="btn" disabled={busy} onClick={() => submit(true)}>{busy ? 'Saving…' : 'Submit for approval'}</button>
+        <button className="btn" disabled={busy} onClick={() => submit(true)}>{busy ? 'Saving…' : 'Submit indent'}</button>
       </div>
     </>
   );

@@ -7,7 +7,7 @@ BEGIN
   FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('DROP TRIGGER IF EXISTS fm_audit ON %I', t);
-    IF t NOT IN ('audit_log', 'doc_sequences', 'stock_ledger', 'login_attempts', 'grn_photo_data') THEN
+    IF t NOT IN ('audit_log', 'doc_sequences', 'stock_ledger', 'login_attempts', 'grn_photo_data', 'problem_log') THEN
       EXECUTE format('CREATE TRIGGER fm_audit AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION fm_audit()', t);
     END IF;
   END LOOP;

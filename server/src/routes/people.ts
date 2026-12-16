@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { one, q, tx, Where } from '../lib/db.js';
 import { need, assertSite, siteFilters } from '../lib/auth.js';
-import { bad, date, num, must, today, lines } from '../lib/http.js';
+import { bad, date, num, must, today, lines, nowTime } from '../lib/http.js';
 
 const r = Router();
 const STATUSES = ['P', 'A', 'HD', 'L', 'WO', 'OT'];
@@ -21,7 +21,6 @@ r.get('/attendance/sheet', async (req, res) => {
 });
 
 /* ---- self service: the employee linked to the signed-in user ---- */
-const nowTime = () => new Date().toTimeString().slice(0, 5);
 
 async function myDeployment(employeeId: number, day: string) {
   return one<{ site_id: number; site_name: string; shift: string }>(

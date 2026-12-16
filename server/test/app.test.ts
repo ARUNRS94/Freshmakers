@@ -1,0 +1,147 @@
+/**
+ * End-to-end checks of the API against a throwaway local database:  npm test
+ * Uses the DATABASE_URL server with "_test" added to the database name, and refuses anything that is not on this machine.
+ */
+import 'dotenv/config';
+import assert from 'node:assert/strict';
+import { execSync } from 'node:child_process';
+import { after, before, test } from 'node:test';
+import pg from 'pg';
+
+const url = new URL(process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/freshmakers');
+if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Tests only run against a database on this machine');
+if (!url.pathname.endsWith('_test')) url.pathname += '_test';
+const PASSWORD = 'Test-admin-1';
+Object.assign(process.env, { DATABASE_URL: url.href, PORT: '4099', LOG_LEVEL: 'error', FRESH_ADMIN_PASSWORD: PASSWORD, FRESH_ADMIN_TEMPORARY: 'false' });
+
+const BASE = 'http://127.0.0.1:4099/api';
+let admin = '';
+let db: pg.Client;
+
+async function call(path: string, { token = admin, body, method }: { token?: string; body?: unknown; method?: string } = {}) {
+  const res = await fetch(BASE + path, {
+    method: method ?? (body ? 'POST' : 'GET'),
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, headers: res.headers, data: (await res.json()) as any };
+}
+const signIn = async (login: string, password: string) => (await call('/auth/login', { token: '', body: { login, password } })).data.token as string;
+async function makeUser(role: string, scope: object) {
+  const username = `${role.toLowerCase()}_t`;
+  const made = await call('/users', { body: { name: username, username, role, password: 'Temp-pass-1', ...scope } });
+  assert.equal(made.status, 201, JSON.stringify(made.data));
+  const first = await signIn(username, 'Temp-pass-1');
+  return (await call('/auth/change-password', { token: first, body: { current: 'Temp-pass-1', next: 'Test-pass-2' } })).data.token as string;
+}
+const day = (n: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(Date.now() + n * 864e5));
+
+before(async () => {
+  const name = url.pathname.slice(1);
+  const root = new pg.Client({ connectionString: Object.assign(new URL(url.href), { pathname: '/postgres' }).href });
+  await root.connect();
+  await root.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+  await root.query(`CREATE DATABASE "${name}"`);
+  await root.end();
+  for (const cmd of ['npm run db:migrate', 'npm run db:migrate', 'npm run db:fresh -- --yes']) execSync(cmd, { stdio: 'pipe' }); // migrations must be repeatable
+  await import('../src/index.js');
+  db = new pg.Client({ connectionString: url.href });
+  await db.connect();
+  for (let i = 0; i < 50; i++) if (await fetch(`${BASE}/health`).then((r) => r.ok, () => false)) break; else await new Promise((r) => setTimeout(r, 100));
+  admin = await signIn('admin', PASSWORD);
+});
+after(async () => {
+  await db?.end();
+  setTimeout(() => process.exit(), 200);
+});
+
+test('health, references and safe headers', async () => {
+  const h = await call('/health');
+  assert.equal(h.data.ok, true);
+  assert.match(h.headers.get('x-request-id')!, /^[A-Z2-9]{8}$/);
+  assert.equal(h.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(h.headers.get('cache-control'), 'no-store');
+  assert.equal((await call('/indents', { token: '' })).status, 401);
+});
+
+test('the database uses the date in India', async () => {
+  assert.equal((await db.query('SELECT CURRENT_DATE::text d')).rows[0].d, day(0));
+});
+
+test('milk: raise, approve, receive, bill, use', async () => {
+  const lk = (await call('/lookups')).data;
+  const milk = lk.items.find((i: any) => i.is_milk);
+  const [site, other] = lk.sites;
+  const barista = await makeUser('BARISTA', { site_ids: [site.id] });
+  const ops = await makeUser('OPS_HEAD', { region_id: site.region_id });
+  const body = { site_id: site.id, required_date: day(1), lines: [{ item_id: milk.id, qty: 2.25 }] };
+
+  assert.equal((await call('/milk/indents', { token: barista, body: { ...body, site_id: other.id } })).status, 403);
+  const ind = await call('/milk/indents', { token: barista, body });
+  assert.equal(ind.status, 201);
+  assert.equal((await call('/milk/approve', { token: barista, body: { ids: [ind.data.id] } })).status, 403);
+  assert.equal((await call('/milk/approve', { token: ops, body: { ids: [ind.data.id] } })).status, 200);
+
+  const detail = (await call(`/indents/${ind.data.id}`)).data;
+  const vendor = lk.vendors.find((v: any) => v.item_ids.includes(milk.id));
+  const receive = (qty: number) => call(`/indents/${ind.data.id}/receive`, { token: barista, body: { vendor_id: vendor.id, lines: [{ indent_line_id: detail.lines[0].id, qty, rate: 60 }] } });
+  assert.equal((await receive(9)).status, 400, 'more than was approved');
+  assert.equal((await receive(2.25)).status, 201);
+  assert.equal((await call(`/indents/${ind.data.id}`)).data.status, 'FULFILLED');
+  const bills = (await call('/finance/vendor-bills')).data;
+  assert.equal(bills[0].amount, 135);
+  assert.equal((await db.query('SELECT SUM(qty) q FROM stock_ledger WHERE site_id=$1 AND item_id=$2', [site.id, milk.id])).rows[0].q, 2.25);
+});
+
+test('a server fault is recorded once, with its reference, and private fields hidden', async () => {
+  await db.query('ALTER TABLE goods_types RENAME TO goods_types_gone');
+  let a, b;
+  try {
+    a = await call('/goods-types', { body: { code: 'X', name: 'X', password: 'hunter22' } });
+    b = await call('/goods-types', { body: { code: 'X', name: 'X', password: 'hunter22' } });
+  } finally {
+    await db.query('ALTER TABLE goods_types_gone RENAME TO goods_types');
+  }
+  assert.equal(a.status, 500);
+  assert.ok(a.data.error.includes(a.data.ref));
+  assert.ok(!/goods_types/.test(a.data.error), 'no internals shown to people');
+  const found = (await call(`/problems?q=${a.data.ref}`)).data;
+  assert.equal(found.length, 1);
+  assert.equal(found[0].times, 2);
+  const full = (await call(`/problems/${found[0].id}`)).data;
+  assert.deepEqual(full.refs, [a.data.ref, b!.data.ref]);
+  assert.equal(full.details.body.password, '(hidden)');
+  assert.match(full.stack, /goods_types/);
+  assert.equal((await call(`/problems/${full.id}`, { method: 'PUT', body: { resolved: true, note: 'fixed' } })).status, 200);
+  assert.ok(!(await call('/problems')).data.some((p: any) => p.id === full.id), 'leaves the open list');
+});
+
+test('people can report problems, and only those with access can read them', async () => {
+  const t = await signIn('barista_t', 'Test-pass-2');
+  const sent = await call('/problems', { token: t, body: { message: 'The total looks wrong', path: '/milk/new', steps: ['page: /milk'], device: { screen: '390x844' } } });
+  assert.equal(sent.status, 201);
+  assert.equal((await call('/problems', { token: t })).status, 403);
+  assert.equal((await call('/problems', { token: t, body: { message: 'x' } })).status, 400);
+  const [p] = (await call(`/problems?q=${sent.data.ref}`)).data;
+  assert.equal(p.user_name, 'barista_t');
+  assert.ok((await call('/alerts')).data.some((a: any) => a.type === 'PROBLEMS'));
+});
+
+test('app errors are accepted signed out, and limited', async () => {
+  const send = (n: number) => call('/client-errors', { token: '', body: { kind: 'error', message: `boom ${'x'.repeat(n)}`, stack: 'at x' } });
+  for (let i = 1; i <= 45; i++) assert.equal((await send(i)).status, 202);
+  assert.equal((await db.query(`SELECT COUNT(*)::int n FROM problem_log WHERE source='APP'`)).rows[0].n, 40);
+});
+
+test('repeated wrong passwords are blocked', async () => {
+  const codes = [];
+  for (let i = 0; i < 9; i++) codes.push((await call('/auth/login', { token: '', body: { login: 'nobody', password: 'x' } })).status);
+  assert.deepEqual(codes, [...Array(8).fill(401), 429]);
+  assert.ok(await signIn('admin', PASSWORD), 'others at the same address can still sign in');
+});
+
+test('a lost database connection does not stop the server', async () => {
+  await db.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await call('/lookups')).status, 200);
+});
