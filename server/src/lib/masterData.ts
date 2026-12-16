@@ -25,12 +25,21 @@ export interface MasterField {
   ref?: Ref;
   max?: number;
   todayIfBlank?: boolean;
-  example: string;
+  /** the cell holds several codes, kept in a linking table instead of a column; what is listed replaces what was there */
+  list?: { table: string; own: string; other: string };
+  /** usual values, named in the template; a match in any letter case is saved with this spelling */
+  suggest?: string[];
+  /** extra help in the template's hint row */
+  note?: string;
+  /** one example, or one for each example row */
+  example: string | string[];
 }
 
 export interface MasterDef {
   key: string;
   label: string;
+  /** shown beside the master and in its import window */
+  note?: string;
   table: string;
   /** app route where single records are edited */
   manage: string;
@@ -66,7 +75,10 @@ export async function looksLikeMilk(db: PoolClient | undefined, name: unknown, u
 }
 export const isLitre = (uom: unknown) => /^(l|lt|ltr|ltrs|litre|litres|liter|liters)$/i.test(String(uom ?? ''));
 
-const ACTIVE: MasterField = { column: 'active', label: 'Active', type: 'bool', example: 'Yes' };
+/** The list offered on the employee form */
+const DESIGNATIONS = ['Ops Head', 'SCM Manager', 'Supervisor', 'Site Manager', 'Warehouse Executive', 'Senior Barista', 'Barista', 'Barista (Reliever)', 'Helper'];
+
+const ACTIVE: MasterField = { column: 'active', label: 'Active', type: 'bool', note: 'Blank = Yes on new records', example: 'Yes' };
 
 export const MASTERS: MasterDef[] = [
   {
@@ -82,15 +94,15 @@ export const MASTERS: MasterDef[] = [
     key: 'payment-terms', label: 'Payment terms', table: 'payment_terms', manage: '/masters/payment-terms',
     module: 'payment_terms', needs: [],
     fields: [
-      { column: 'name', label: 'Name', key: true, required: true, example: 'Net 60' },
-      { column: 'days', label: 'Days', type: 'int', required: true, example: '60' },
-      { column: 'notes', label: 'Notes', example: 'Large corporate customers' },
+      { column: 'name', label: 'Name', key: true, required: true, example: ['Net 30', 'Net 60'] },
+      { column: 'days', label: 'Days', type: 'int', required: true, example: ['30', '60'] },
+      { column: 'notes', label: 'Notes', example: ['', 'Large corporate customers'] },
       ACTIVE,
     ],
   },
   {
     key: 'customers', label: 'Customers', table: 'clients', manage: '/masters/customers',
-    module: 'customers', needs: ['Regions'],
+    module: 'customers', needs: ['Regions', 'Payment terms'],
     fields: [
       { column: 'code', label: 'Code', key: true, required: true, example: 'CL100' },
       { column: 'name', label: 'Customer Name', required: true, example: 'Acme Foods Pvt Ltd' },
@@ -100,8 +112,8 @@ export const MASTERS: MasterDef[] = [
       { column: 'phone', label: 'Phone', example: '9810012345' },
       { column: 'email', label: 'Email', type: 'email', example: 'accounts@acme.example' },
       { column: 'billing_address', label: 'Billing Address', example: '12 Ring Road, New Delhi' },
-      { column: 'payment_terms_days', label: 'Payment Terms Days', type: 'int', example: '30' },
       { column: 'payment_term_id', label: 'Payment Term', ref: PAYMENT_TERM, example: 'Net 30' },
+      { column: 'payment_terms_days', label: 'Payment Terms Days', type: 'int', note: 'Used only when there is no Payment Term', example: '' },
       { column: 'credit_limit', label: 'Credit Limit', type: 'number', example: '500000' },
       ACTIVE,
     ],
@@ -117,7 +129,7 @@ export const MASTERS: MasterDef[] = [
       { column: 'city', label: 'City', example: 'New Delhi' },
       { column: 'address', label: 'Address', example: '12 Ring Road' },
       { column: 'contact_phone', label: 'Contact Phone', example: '9810012345' },
-      { column: 'opening_time', label: 'Opening Time', example: '08:00' },
+      { column: 'opening_time', label: 'Opening Time', note: 'HH:MM', example: '08:00' },
       ACTIVE,
     ],
   },
@@ -143,38 +155,40 @@ export const MASTERS: MasterDef[] = [
   {
     key: 'units', label: 'Units', table: 'units', manage: '/masters/units', module: 'items', needs: [],
     fields: [
-      { column: 'code', label: 'Code', key: true, required: true, example: 'KG' },
-      { column: 'name', label: 'Name', required: true, example: 'Kilogram' },
+      { column: 'code', label: 'Code', key: true, required: true, note: 'Milk products need LTR', example: ['KG', 'LTR'] },
+      { column: 'name', label: 'Name', required: true, example: ['Kilogram', 'Litre'] },
       ACTIVE,
     ],
   },
   {
     key: 'item-categories', label: 'Item categories', table: 'item_categories', manage: '/masters/item-categories', module: 'items', needs: [],
     fields: [
-      { column: 'name', label: 'Name', key: true, required: true, example: 'Dairy' },
-      { column: 'route', label: 'Supply Route', type: 'enum', required: true, options: ['WAREHOUSE', 'DIRECT'], example: 'DIRECT' },
+      { column: 'name', label: 'Name', key: true, required: true, example: ['Coffee & Tea', 'Dairy'] },
+      { column: 'route', label: 'Supply Route', type: 'enum', required: true, options: ['WAREHOUSE', 'DIRECT'],
+        note: 'WAREHOUSE = sent from the warehouse on a DC. DIRECT = the vendor delivers to the site (milk)', example: ['WAREHOUSE', 'DIRECT'] },
       ACTIVE,
     ],
   },
   {
-    key: 'items', label: 'Items', table: 'items', manage: '/masters/items',
+    key: 'items', label: 'Items', note: 'Milk products are added here too: set Milk Product to Yes and Unit to LTR', table: 'items', manage: '/masters/items',
     module: 'items', needs: ['Goods types', 'Units', 'Item categories'],
     fields: [
-      { column: 'code', label: 'Code', key: true, required: true, example: 'COCOA' },
-      { column: 'name', label: 'Name', required: true, example: 'Cocoa Powder' },
+      { column: 'code', label: 'Code', key: true, required: true, example: ['COCOA', 'MILK-FC'] },
+      { column: 'name', label: 'Name', required: true, example: ['Cocoa Powder', 'Milk Full Cream'] },
       { column: 'category', label: 'Goods Type', required: true, ref: GOODS_TYPE, example: 'SUPPLY' },
-      { column: 'category_id', label: 'Category', required: true, ref: ITEM_CATEGORY, example: 'Coffee & Tea' },
-      { column: 'uom', label: 'Unit', required: true, ref: UNIT, example: 'KG' },
-      { column: 'hsn_code', label: 'HSN Code', example: '1805' },
-      { column: 'gst_rate', label: 'GST Percent', type: 'number', max: 100, example: '18' },
+      { column: 'category_id', label: 'Category', required: true, ref: ITEM_CATEGORY, note: 'Sets the supply route. Milk needs one that is direct from the vendor', example: ['Coffee & Tea', 'Dairy'] },
+      { column: 'uom', label: 'Unit', required: true, ref: UNIT, note: 'LTR for milk products', example: ['KG', 'LTR'] },
+      { column: 'hsn_code', label: 'HSN Code', example: ['1805', '0401'] },
+      { column: 'gst_rate', label: 'GST Percent', type: 'number', max: 100, example: ['18', '0'] },
       { column: 'mrp', label: 'MRP', type: 'number', example: '' },
-      { column: 'min_order_qty', label: 'Min Order Qty', type: 'number', example: '5' },
-      { column: 'reorder_level', label: 'Site Reorder Level', type: 'number', example: '2' },
-      { column: 'wh_reorder_level', label: 'Warehouse Reorder Level', type: 'number', example: '20' },
-      { column: 'std_purchase_rate', label: 'Standard Buy Rate', type: 'number', example: '420' },
-      { column: 'std_sale_rate', label: 'Standard Sell Rate', type: 'number', example: '510' },
-      { column: 'shelf_life_days', label: 'Shelf Life Days', type: 'int', example: '180' },
-      { column: 'is_milk', label: 'Milk Product', type: 'bool', example: 'No' },
+      { column: 'min_order_qty', label: 'Min Order Qty', type: 'number', example: ['5', '10'] },
+      { column: 'reorder_level', label: 'Site Reorder Level', type: 'number', example: ['2', '10'] },
+      { column: 'wh_reorder_level', label: 'Warehouse Reorder Level', type: 'number', example: ['20', '0'] },
+      { column: 'std_purchase_rate', label: 'Standard Buy Rate', type: 'number', example: ['420', '62'] },
+      { column: 'std_sale_rate', label: 'Standard Sell Rate', type: 'number', example: ['510', '68'] },
+      { column: 'shelf_life_days', label: 'Shelf Life Days', type: 'int', example: ['180', '2'] },
+      { column: 'is_milk', label: 'Milk Product', type: 'bool',
+        note: 'Yes lists it on New milk indent, in stock or not. Blank on a new item = Yes if it is clearly milk', example: ['No', 'Yes'] },
       ACTIVE,
     ],
     check: async (v, found, db) => {
@@ -184,41 +198,43 @@ export const MASTERS: MasterDef[] = [
     },
   },
   {
-    key: 'vendors', label: 'Vendors', table: 'vendors', manage: '/masters/vendors',
-    module: 'vendors', needs: [],
+    key: 'vendors', label: 'Vendors', note: 'Products Supplied limits what can be ordered from the vendor', table: 'vendors', manage: '/masters/vendors',
+    module: 'vendors', needs: ['Items'],
     fields: [
-      { column: 'code', label: 'Code', key: true, required: true, example: 'V900' },
-      { column: 'name', label: 'Name', required: true, example: 'Sharma Traders' },
+      { column: 'code', label: 'Code', key: true, required: true, example: ['V900', 'V901'] },
+      { column: 'name', label: 'Name', required: true, example: ['Sharma Traders', 'Sunrise Dairy'] },
       { column: 'vendor_type', label: 'Vendor Type', type: 'enum', options: ['REGULAR', 'LOCAL_MARKET'], example: 'REGULAR' },
-      { column: 'gstin', label: 'GSTIN', example: '07AAACS1234A1Z5' },
-      { column: 'contact_person', label: 'Contact Person', example: 'Ravi Sharma' },
-      { column: 'phone', label: 'Phone', example: '9810054321' },
-      { column: 'email', label: 'Email', type: 'email', example: 'sales@sharma.example' },
-      { column: 'address', label: 'Address', example: 'Azadpur Mandi, Delhi' },
-      { column: 'payment_terms_days', label: 'Payment Terms Days', type: 'int', example: '30' },
-      { column: 'payment_terms_text', label: 'Payment Terms Text', example: '50% advance, balance in 30 days' },
-      { column: 'lead_time_days', label: 'Lead Time Days', type: 'int', example: '2' },
-      { column: 'bank_details', label: 'Bank Details', example: 'HDFC 00112233 IFSC HDFC0000123' },
+      { column: 'gstin', label: 'GSTIN', example: ['07AAACS1234A1Z5', ''] },
+      { column: 'contact_person', label: 'Contact Person', example: ['Ravi Sharma', 'Meena Rao'] },
+      { column: 'phone', label: 'Phone', example: ['9810054321', '9810098765'] },
+      { column: 'email', label: 'Email', type: 'email', example: ['sales@sharma.example', 'orders@sunrise.example'] },
+      { column: 'address', label: 'Address', example: ['Azadpur Mandi, Delhi', 'Dairy Road, Delhi'] },
+      { column: 'payment_terms_days', label: 'Payment Terms Days', type: 'int', example: ['30', '15'] },
+      { column: 'payment_terms_text', label: 'Payment Terms Text', example: ['50% advance, balance in 30 days', ''] },
+      { column: 'lead_time_days', label: 'Lead Time Days', type: 'int', example: ['2', '1'] },
+      { column: 'item_ids', label: 'Products Supplied', ref: ITEM, list: { table: 'vendor_items', own: 'vendor_id', other: 'item_id' },
+        note: 'Replaces the vendor\'s current list. ANY clears it, so every product is allowed', example: ['COCOA', 'MILK-FC'] },
+      { column: 'bank_details', label: 'Bank Details', example: ['HDFC 00112233 IFSC HDFC0000123', ''] },
       ACTIVE,
     ],
   },
   {
-    key: 'vendor-products', label: 'Vendor products', table: 'vendor_items', manage: '/masters/vendors', pk: ['vendor_id', 'item_id'],
+    key: 'vendor-products', label: 'Vendor products', note: 'Adds to a vendor\'s list, one product per row', table: 'vendor_items', manage: '/masters/vendors', pk: ['vendor_id', 'item_id'],
     module: 'vendors', needs: ['Vendors', 'Items'],
     fields: [
-      { column: 'vendor_id', label: 'Vendor Code', key: true, required: true, ref: VENDOR, example: 'V900' },
-      { column: 'item_id', label: 'Item Code', key: true, required: true, ref: ITEM, example: 'MILK' },
+      { column: 'vendor_id', label: 'Vendor Code', key: true, required: true, ref: VENDOR, example: ['V900', 'V901'] },
+      { column: 'item_id', label: 'Item Code', key: true, required: true, ref: ITEM, example: ['COCOA', 'MILK-FC'] },
     ],
   },
   {
     key: 'vendor-rates', label: 'Vendor rates (buy)', table: 'vendor_item_rates', manage: '/masters/vendor-rates',
     module: 'vendor_rates', needs: ['Vendors', 'Items'],
     fields: [
-      { column: 'vendor_id', label: 'Vendor Code', key: true, required: true, ref: VENDOR, example: 'V900' },
-      { column: 'item_id', label: 'Item Code', key: true, required: true, ref: ITEM, example: 'COCOA' },
+      { column: 'vendor_id', label: 'Vendor Code', key: true, required: true, ref: VENDOR, example: ['V900', 'V901'] },
+      { column: 'item_id', label: 'Item Code', key: true, required: true, ref: ITEM, example: ['COCOA', 'MILK-FC'] },
       { column: 'effective_from', label: 'Effective From', key: true, type: 'date', todayIfBlank: true, example: '01-04-2026' },
-      { column: 'rate', label: 'Rate', type: 'number', required: true, example: '415.50' },
-      { column: 'min_order_qty', label: 'Vendor MOQ', type: 'number', example: '10' },
+      { column: 'rate', label: 'Rate', type: 'number', required: true, note: 'Per unit, so per litre for milk', example: ['415.50', '61'] },
+      { column: 'min_order_qty', label: 'Vendor MOQ', type: 'number', example: ['10', ''] },
     ],
   },
   {
@@ -235,15 +251,15 @@ export const MASTERS: MasterDef[] = [
     key: 'employees', label: 'Employees', table: 'employees', manage: '/masters/employees',
     module: 'employees', needs: [],
     fields: [
-      { column: 'code', label: 'Employee Code', key: true, required: true, example: 'EMP9001' },
-      { column: 'name', label: 'Name', required: true, example: 'Anil Kumar' },
-      { column: 'designation', label: 'Designation', example: 'Barista' },
-      { column: 'phone', label: 'Phone', example: '9810067890' },
-      { column: 'email', label: 'Email', type: 'email', example: 'anil@freshmakers.example' },
+      { column: 'code', label: 'Employee Code', key: true, required: true, example: ['EMP9000', 'EMP9001'] },
+      { column: 'name', label: 'Name', required: true, example: ['Sunita Verma', 'Anil Kumar'] },
+      { column: 'designation', label: 'Designation', suggest: DESIGNATIONS, example: ['Supervisor', 'Barista'] },
+      { column: 'phone', label: 'Phone', example: ['9810067891', '9810067890'] },
+      { column: 'email', label: 'Email', type: 'email', example: ['', 'anil@freshmakers.example'] },
       { column: 'joining_date', label: 'Joining Date', type: 'date', example: '15-06-2026' },
-      { column: 'monthly_salary', label: 'Monthly Salary', type: 'number', example: '18000' },
-      { column: 'room_rent', label: 'Room Rent', type: 'number', example: '3000' },
-      { column: 'reports_to', label: 'Reports To', ref: EMPLOYEE, example: 'EMP0002' },
+      { column: 'monthly_salary', label: 'Monthly Salary', type: 'number', example: ['32000', '18000'] },
+      { column: 'room_rent', label: 'Room Rent', type: 'number', example: ['0', '3000'] },
+      { column: 'reports_to', label: 'Reports To', ref: EMPLOYEE, note: 'In the same file, list the supervisor first', example: ['', 'EMP9000'] },
       ACTIVE,
     ],
   },
@@ -254,8 +270,8 @@ export const MASTERS: MasterDef[] = [
       { column: 'employee_id', label: 'Employee Code', key: true, required: true, ref: EMPLOYEE, example: 'EMP9001' },
       { column: 'site_id', label: 'Site Code', key: true, required: true, ref: SITE, example: 'ST900' },
       { column: 'from_date', label: 'From Date', key: true, type: 'date', todayIfBlank: true, example: '01-07-2026' },
-      { column: 'to_date', label: 'To Date', type: 'date', example: '' },
-      { column: 'shift', label: 'Shift', example: 'GENERAL' },
+      { column: 'to_date', label: 'To Date', type: 'date', note: 'Blank = still deployed', example: '' },
+      { column: 'shift', label: 'Shift', suggest: ['MORNING', 'EVENING', 'NIGHT', 'GENERAL'], note: 'Blank = GENERAL', example: 'GENERAL' },
       { column: 'notes', label: 'Notes', example: '' },
     ],
     check: async (v, found, db) => {
@@ -282,18 +298,26 @@ export const MASTERS: MasterDef[] = [
   },
 ];
 
+/** Example rows for a template: as many as the field with the most examples */
+export function exampleRows(def: MasterDef) {
+  const n = Math.max(...def.fields.map((f) => (Array.isArray(f.example) ? f.example.length : 1)));
+  return Array.from({ length: n }, (_, i) => (f: MasterField) => (Array.isArray(f.example) ? f.example[i] ?? '' : f.example));
+}
+
 /** The format note shown under each column heading in a template */
 export function describeField(f: MasterField) {
   const need = f.key && !f.todayIfBlank ? 'Required, identifies the record' : f.required ? 'Required for new records' : f.todayIfBlank ? 'Blank = today' : 'Optional';
   const format =
-    f.ref ? `existing ${f.ref.noun} ${f.ref.match.join(' or ')}`
+    f.list ? `existing ${f.ref!.noun} codes with ; between them`
+    : f.ref ? `existing ${f.ref.noun} ${f.ref.match.join(' or ')}`
     : f.type === 'enum' ? f.options!.join(' / ')
     : f.type === 'bool' ? 'Yes / No'
     : f.type === 'date' ? 'DD-MM-YYYY'
     : f.type === 'int' ? 'whole number'
     : f.type === 'number' ? 'number'
+    : f.suggest ? f.suggest.join(' / ')
     : '';
-  return format ? `${need}: ${format}` : need;
+  return `${need}${format && `: ${format}`}${f.note ? `. ${f.note}` : ''}`;
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -343,6 +367,8 @@ export function parseCell(f: MasterField, raw: string): Parsed {
       return /^[^@\s]+@[^@\s]+$/.test(raw) ? { value: raw } : { error: `"${raw}" is not a valid email` };
     default: {
       if (/^\d(\.\d+)?E\+\d+$/i.test(raw)) return { error: `"${raw}" was changed to scientific notation by Excel. Format the column as Text and re-enter it` };
+      const usual = f.suggest?.find((s) => s.toLowerCase() === raw.toLowerCase());
+      if (usual) return { value: usual };
       return { value: raw.replace(/^'(?=[=@+\-])/, '') };
     }
   }

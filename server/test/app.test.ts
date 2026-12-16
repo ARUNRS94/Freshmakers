@@ -93,6 +93,38 @@ test('milk: raise, approve, receive, bill, use', async () => {
   assert.equal((await db.query('SELECT SUM(qty) q FROM stock_ledger WHERE site_id=$1 AND item_id=$2', [site.id, milk.id])).rows[0].q, 2.25);
 });
 
+test('every import template works with its own examples, and an export imports back unchanged', async () => {
+  const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = (f: any, rows: any[]) => [f.columns.map((c: any) => cell(c.label)), ...rows.map((x) => f.columns.map((c: any) => cell(x[c.key])))].map((x) => x.join(',')).join('\n');
+  const load = async (key: string, text: string) => (await call(`/master-data/${key}/import`, { body: { csv: text, dry_run: false } })).data;
+  const masters = (await call('/master-data')).data as { key: string }[];
+  for (const { key } of masters) {
+    const t = (await call(`/master-data/${key}/template`)).data;
+    assert.match((await call(`/master-data/${key}/import`, { body: { csv: csv(t, t.rows) } })).data.error, /no data rows/, key); // an untouched template adds nothing
+    const first = t.columns[0].key;
+    const done = await load(key, csv(t, t.rows.slice(1).map((x: any) => ({ ...x, [first]: x[first].slice(1) }))));
+    assert.equal(done.applied, true, `${key}: ${JSON.stringify(done)}`);
+    assert.deepEqual(done.warnings, []);
+  }
+  for (const { key } of masters) {
+    const x = (await call(`/master-data/${key}/export`)).data;
+    const back = await load(key, csv(x, x.rows));
+    assert.equal(back.unchanged, x.rows.length, `${key}: ${JSON.stringify(back)}`);
+  }
+  const find = async (path: string, code: string) => (await call(path)).data.find((x: any) => x.code === code);
+  const milk = await find('/items', 'MILK-FC');
+  assert.equal(milk.is_milk, true);
+  assert.deepEqual((await find('/vendors', 'V901')).item_ids, [milk.id]);
+  assert.equal((await find('/employees', 'EMP9001')).reports_to_name, 'Sunita Verma');
+  const vendor = async (list: string) => load('vendors', `Code,Products Supplied\nV901,"${list}"`);
+  assert.equal((await vendor('COCOA; milk-fc')).updated, 1);
+  assert.equal((await find('/vendors', 'V901')).item_ids.length, 2);
+  assert.match((await vendor('MILK-FC; NOPE')).errors[0].message, /NOPE/);
+  assert.equal((await vendor('')).unchanged, 1);
+  assert.equal((await vendor('ANY')).updated, 1);
+  assert.equal((await find('/vendors', 'V901')).item_ids.length, 0);
+});
+
 test('a server fault is recorded once, with its reference, and private fields hidden', async () => {
   await db.query('ALTER TABLE goods_types RENAME TO goods_types_gone');
   let a, b;

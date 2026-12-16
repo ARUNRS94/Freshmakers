@@ -15,14 +15,14 @@ export default function MastersHub() {
       <PageHeader title="Masters" subtitle="All master data in one place, with bulk import and export" />
       <div className="alert-box info" style={{ marginBottom: '1rem' }}>
         Download a <strong>template</strong> (or an <strong>export</strong> of current data), fill it in Excel, save as CSV and <strong>import</strong> it.
-        Existing records are matched and updated; blank cells keep the current value. You see a preview first, and nothing is saved if any row has a problem.
+        Existing records are matched and updated; blank cells keep the current value. Template rows starting with # are notes and examples; they are never imported. You see a preview first, and nothing is saved if any row has a problem.
       </div>
       <ErrorBox>{error}</ErrorBox>
       <Card pad={false}>
         <DataTable loading={loading} rows={data} search={false} rowKey={(m) => m.key} pageSize={20}
           columns={[
             { key: 'label', label: 'Master', primary: true, render: (m: Master) => (
-              <span>{m.label}{m.needs.length > 0 && <><br /><span className="muted small">Needs {m.needs.join(', ')} first</span></>}</span>
+              <span>{m.label}{m.needs.length > 0 && <><br /><span className="muted small">Needs {m.needs.join(', ')} first</span></>}{m.note && <><br /><span className="muted small">{m.note}</span></>}</span>
             ) },
             { key: 'count', label: 'Records', align: 'right', render: (m: Master) => m.count.toLocaleString('en-IN') },
             { key: 'actions', label: 'Actions', value: () => '', render: (m: Master) => (

@@ -67,9 +67,12 @@ Production: `npm run build && npm start`. One Node process serves the API and th
 ## Masters import and export
 *Setup → Masters* lists every master with **Template**, **Export**, **Import** and **Manage** actions. Files are CSV (opens in Excel; save as "CSV UTF-8"). The same **Template / Export / Import** buttons are also at the top of each master page (and on *People → Staff & deployment* for employees and deployments).
 - Import upserts on the natural key (code, or vendor/customer + item + effective date for rates). Blank cells keep the current value on existing records.
+- Each template starts with a row of notes and one or two example rows (an item and a milk product, a supplier and a dairy).
+- **Milk products** are imported with the Items file: *Milk Product* = Yes, *Unit* = LTR, and a category that is direct from the vendor.
+- **Products Supplied** in the Vendors file lists item codes separated by `;` and replaces the vendor's list; blank keeps it and `ANY` clears it. The *Vendor products* file adds one product per row.
 - Every import is previewed first and is all-or-nothing: one bad row means nothing is saved.
 - Masters covered: regions, payment terms, customers, sites, warehouses, goods types, units, item categories, items, vendors, vendor and customer rates, employees, deployments (employee + site + from date; overlapping deployments are refused) and site reorder levels (site + item), and vendor products (vendor + item).
-- Import in dependency order: Regions and Payment terms → Customers → Sites; Items and Vendors → rates and vendor products; Employees and Sites → Deployments; Sites and Items → Site reorder levels. Rows starting with `#` are ignored, so template hint and example rows are safe to leave in.
+- Import in dependency order: Regions and Payment terms → Customers → Sites; Items → Vendors → rates and vendor products; Employees and Sites → Deployments; Sites and Items → Site reorder levels. Rows starting with `#` are ignored, so template hint and example rows are safe to leave in.
 - Import and export follow the role access table; site-scoped users only export and import their own sites. Users (logins and passwords) and the hierarchy map are not included.
 
 ## Roles, access and audit

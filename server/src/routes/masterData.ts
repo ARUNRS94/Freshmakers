@@ -5,7 +5,7 @@ import { bad, forbidden, notFound, today } from '../lib/http.js';
 import { parseCsv } from '../lib/csv.js';
 import { audit } from '../lib/stock.js';
 import { hasAccess } from '../lib/auth.js';
-import { describeField, guardFormula, MASTERS, parseCell, type MasterDef, type Ref } from '../lib/masterData.js';
+import { describeField, exampleRows, guardFormula, MASTERS, parseCell, type MasterDef, type Ref } from '../lib/masterData.js';
 
 const r = Router();
 
@@ -34,7 +34,7 @@ r.get('/', async (req, res) => {
       : one<{ n: number }>(`SELECT COUNT(*)::int n FROM ${d.table} WHERE ${d.siteColumn} = ANY($1)`, [scope]);
   }));
   res.json(visible.map((d, i) => ({
-    key: d.key, label: d.label, manage: d.manage, needs: d.needs, count: counts[i]!.n, can_import: canEdit(req, d),
+    key: d.key, label: d.label, note: d.note, manage: d.manage, needs: d.needs, count: counts[i]!.n, can_import: canEdit(req, d),
     match_on: d.fields.filter((f) => f.key).map((f) => f.label),
   })));
 });
@@ -43,7 +43,7 @@ r.get('/:key/template', (req, res) => {
   const def = master(req);
   const row = (cell: (f: MasterDef['fields'][number]) => string, prefix: string) =>
     Object.fromEntries(def.fields.map((f, i) => [f.column, (i === 0 ? prefix : '') + cell(f)]));
-  res.json({ columns: columnsOf(def), rows: [row(describeField, '# '), row((f) => f.example, '#')] });
+  res.json({ columns: columnsOf(def), rows: [row(describeField, '# '), ...exampleRows(def).map((cell) => row(cell, '#'))] });
 });
 
 async function loadRefs(def: MasterDef, db: Db = pool) {
@@ -60,16 +60,29 @@ async function loadRefs(def: MasterDef, db: Db = pool) {
   return refs;
 }
 
+/** For each record, the ids it is linked to through a list field */
+async function loadLinks(def: MasterDef, db: Db = pool) {
+  const links = new Map<string, Map<number, number[]>>();
+  for (const { column, list } of def.fields) {
+    if (!list) continue;
+    const rows = await q<{ own: number; ids: number[] }>(`SELECT ${list.own} own, array_agg(${list.other} ORDER BY ${list.other}) ids FROM ${list.table} GROUP BY 1`, [], db);
+    links.set(column, new Map(rows.map((x) => [x.own, x.ids])));
+  }
+  return links;
+}
+
 r.get('/:key/export', async (req, res) => {
   const def = master(req);
   const scope = siteScope(req, def);
-  const [refs, rows] = await Promise.all([
+  const [refs, links, rows] = await Promise.all([
     loadRefs(def),
+    loadLinks(def),
     scope === null ? q<any>(`SELECT * FROM ${def.table} ORDER BY ${pkOf(def).join(',')}`) : q<any>(`SELECT * FROM ${def.table} WHERE ${def.siteColumn} = ANY($1) ORDER BY ${pkOf(def).join(',')}`, [scope]),
   ]);
   res.json({
     columns: columnsOf(def),
     rows: rows.map((row) => Object.fromEntries(def.fields.map((f) => {
+      if (f.list) return [f.column, (links.get(f.column)!.get(row.id) ?? []).map((id) => refs.get(f.ref!)!.byId.get(id)).join('; ')];
       const v = row[f.column];
       if (v === null || v === undefined) return [f.column, ''];
       if (f.ref) return [f.column, refs.get(f.ref)!.byId.get(v) ?? ''];
@@ -109,11 +122,13 @@ async function runImport(def: MasterDef, csv: string, dryRun: boolean, req: Requ
 
   const importRows = async (c: PoolClient) => {
     const refs = await loadRefs(def, c);
+    const links = await loadLinks(def, c);
     const existing = new Map((await q<any>(`SELECT * FROM ${def.table}`, [], c)).map((row) => [keyOf(row), row]));
     const seen = new Map<string, number>();
 
     for (const { line, cells } of rows) {
       const values: Record<string, unknown> = {};
+      const lists: { f: MasterDef['fields'][number]; ids: number[] }[] = [];
       const rowErrors: RowError[] = [];
       const fail = (column: string, message: string) => rowErrors.push({ row: line, column, message });
       const invalid = new Set<string>();
@@ -122,6 +137,13 @@ async function runImport(def: MasterDef, csv: string, dryRun: boolean, req: Requ
         const raw = idx < 0 ? '' : (cells[idx] ?? '').trim();
         if (!raw) {
           if (f.todayIfBlank) values[f.column] = today();
+          continue;
+        }
+        if (f.list) {
+          const codes = /^any$/i.test(raw) ? [] : raw.split(/[;,|\n]/).map((s) => s.trim()).filter(Boolean);
+          const ids = codes.map((s) => refs.get(f.ref!)!.byValue.get(s.toLowerCase()));
+          codes.forEach((s, i) => { if (ids[i] === undefined) fail(f.label, `No ${f.ref!.noun} matches "${s}"`); });
+          lists.push({ f, ids: [...new Set(ids as number[])] });
           continue;
         }
         if (f.ref) {
@@ -159,14 +181,26 @@ async function runImport(def: MasterDef, csv: string, dryRun: boolean, req: Requ
 
       const columns = Object.keys(values).filter((col) => !found
         || (!keyFields.some((f) => f.column === col) && String(found[col] ?? '') !== String(values[col])));
-      if (found && !columns.length) { unchanged++; continue; }
+      const changedLists = lists.filter(({ f, ids }) => {
+        const now = (found && links.get(f.column)!.get(found.id)) ?? [];
+        return now.length !== ids.length || ids.some((id) => !now.includes(id));
+      });
+      if (found && !columns.length && !changedLists.length) { unchanged++; continue; }
 
       const params = columns.map((col) => values[col]);
       await c.query('SAVEPOINT import_row');
       try {
         const pk = pkOf(def);
-        if (found) await c.query(`UPDATE ${def.table} SET ${columns.map((col, i) => `${col}=$${i + 1}`).join(',')} WHERE ${pk.map((k, i) => `${k}=$${columns.length + i + 1}`).join(' AND ')}`, [...params, ...pk.map((k) => found[k])]);
-        else await c.query(`INSERT INTO ${def.table}(${columns.join(',')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(',')})`, params);
+        let saved = found;
+        if (found && columns.length) await c.query(`UPDATE ${def.table} SET ${columns.map((col, i) => `${col}=$${i + 1}`).join(',')} WHERE ${pk.map((k, i) => `${k}=$${columns.length + i + 1}`).join(' AND ')}`, [...params, ...pk.map((k) => found[k])]);
+        if (!found) saved = (await c.query(`INSERT INTO ${def.table}(${columns.join(',')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(',')}) RETURNING *`, params)).rows[0];
+        for (const { f, ids } of changedLists) {
+          const { table, own, other } = f.list!;
+          await c.query(`DELETE FROM ${table} WHERE ${own}=$1 AND NOT (${other} = ANY($2))`, [saved!.id, ids]);
+          await c.query(`INSERT INTO ${table}(${own}, ${other}) SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING`, [saved!.id, ids]);
+        }
+        // later rows may refer to this one, e.g. an employee who reports to someone added above
+        if (!found) for (const [ref, known] of refs) if (ref.table === def.table) for (const col of ref.match) if (saved![col] != null) known.byValue.set(String(saved![col]).toLowerCase(), saved![ref.value ?? 'id']);
         await c.query('RELEASE SAVEPOINT import_row');
         if (found) updated++; else created++;
       } catch (e: any) {

@@ -9,6 +9,7 @@ import { DataTable } from './DataTable';
 export interface Master {
   key: string;
   label: string;
+  note?: string;
   manage: string;
   needs: string[];
   count: number;
@@ -127,7 +128,7 @@ export function ImportDialog({ master, onClose, onImported }: { master: Master; 
         <div>
           <input type="file" accept=".csv,text/csv" disabled={busy} onChange={choose} aria-label="CSV file to import" />
           <p className="muted small" style={{ marginTop: '.4rem' }}>
-            {fileName && <><strong>{fileName}</strong> · </>}Records are matched on {master.match_on.join(' + ')}. Rows starting with # are ignored.
+            {fileName && <><strong>{fileName}</strong> · </>}Records are matched on {master.match_on.join(' + ')}. Rows starting with # are ignored.{master.note && <> {master.note}.</>}
           </p>
         </div>
         <ErrorBox>{err}</ErrorBox>
