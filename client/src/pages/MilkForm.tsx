@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, qs } from '../lib/api';
 import { useApi, useLookups, useSite, useUnsavedWarning } from '../lib/hooks';
-import { addDays, fmtDate, litres, today } from '../lib/format';
+import { addDays, fmtDate, litres, supplies, today } from '../lib/format';
 import { Card, ErrorBox, Icon, PageHeader, Spinner, useToast } from '../components/ui';
 import { Field, Input } from '../components/Form';
 import { Seg, SiteSelect } from '../components/QuickEntry';
@@ -44,8 +44,12 @@ export default function MilkForm() {
   const already = useApi<any[]>(siteId ? `/milk/indents${qs({ site_id: siteId, from: day, to: day })}` : null);
   const same = (already.data ?? []).filter((x) => String(x.id) !== id && !['REJECTED', 'CANCELLED'].includes(x.status));
 
-  // every active milk product, in stock or not: the vendor brings it to the site
-  const milk = (lk?.items ?? []).filter((i) => i.is_milk).sort((a, b) => a.name.localeCompare(b.name));
+  // the milks supplied by the vendors mapped to this site, in stock or not. A site with no vendor mapped can order any.
+  const allMilk = (lk?.items ?? []).filter((i) => i.is_milk).sort((a, b) => a.name.localeCompare(b.name));
+  const siteVendors = (lk?.vendors ?? []).filter((v) => v.site_ids.includes(Number(siteId)));
+  const milk = allMilk.filter((i) => !siteVendors.length || siteVendors.some((v) => supplies(v, i.id)));
+  const vendorNames = siteVendors.filter((v) => allMilk.some((i) => supplies(v, i.id))).map((v) => v.name).join(', ');
+  const dropped = allMilk.filter((i) => rows.some((r) => r.id === i.id) && !milk.includes(i));
   const picked = rows.flatMap((r) => { const p = milk.find((m) => m.id === r.id); return p ? [{ p, q: r.q }] : []; });
   const left = milk.filter((m) => !rows.some((r) => r.id === m.id));
   const total = picked.reduce((a, r) => a + Number(r.q || 0), 0);
@@ -86,12 +90,15 @@ export default function MilkForm() {
             <div className="alert-box warn">Milk is already indented for this site on {fmtDate(day)}:{' '}
               {same.map((x, i) => <span key={x.id}>{i > 0 && ', '}<Link to={`/indents/${x.id}`}>{x.indent_no}</Link> ({litres(x.total_qty)})</span>)}. A new one is added on top of it.</div>
           )}
-          {!milk.length ? (
+          {dropped.length > 0 && <div className="alert-box warn">{siteVendors.map((v) => v.name).join(', ')} does not supply {dropped.map((i) => i.name).join(', ')}, so it is left out of this indent.</div>}
+          {!allMilk.length ? (
             <div className="alert-box info">No milk products yet. In Item master, add each type of milk with unit LTR and tick <strong>Milk product</strong>.</div>
+          ) : !milk.length ? (
+            <div className="alert-box info">{siteVendors.map((v) => v.name).join(', ')} is mapped to this site but supplies no milk. Add the milk under <strong>Products supplied</strong> in Vendor master.</div>
           ) : (
             <>
               {left.length > 0 && (
-                <Field label={rows.length ? 'Add another milk' : 'Milk product'}>
+                <Field label={picked.length ? 'Add another milk' : 'Milk product'} hint={vendorNames && `Supplied to this site by ${vendorNames}`}>
                   <select className="input" value="" onChange={(e) => e.target.value && setRows((r) => [...r, { id: Number(e.target.value), q: '' }])}>
                     <option value="">Select milk to add…</option>
                     {left.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}

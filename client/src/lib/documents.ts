@@ -73,7 +73,13 @@ export function siteGrnPdf(r: any) {
   });
 }
 
-/** Approved milk indents as one list: a row per site, with the litres of each milk added up at the end */
+/** Site code and name, with the customer only where the site's name does not already say it */
+function siteText(r: any) {
+  const plain = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return [r.site_code, r.site_name, !plain(r.site_name).includes(plain(r.client_name)) && r.client_name].filter(Boolean).join(' - ');
+}
+
+/** Approved milk indents as one compact list: a row per site, with the litres of each milk added up at the end */
 export function milkListPdf(list: any[]) {
   // the vendor on the indent, else the one who delivered, else whoever is mapped to the site
   const withVendor = list.map((r) => {
@@ -86,30 +92,37 @@ export function milkListPdf(list: any[]) {
   const rows = withVendor.sort((a, b) => String(a.required_date).localeCompare(b.required_date) || String(a.vendor_name ?? '').localeCompare(b.vendor_name ?? '') || String(a.site_code).localeCompare(b.site_code));
   const uniq = (f: (r: any) => any) => [...new Set(rows.map(f).filter(Boolean))] as string[];
   const days = uniq((r) => r.required_date);
-  // one vendor for everything goes at the top; otherwise each site shows its own
+  // one vendor for everything goes at the top; otherwise the sites are listed under their vendors
   const oneVendor = rows[0].vendor_name && rows.every((r) => r.vendor_name === rows[0].vendor_name) ? rows[0] : null;
-  const showVendor = !oneVendor;
+  const litresOf = (rs: any[]) => litres(rs.reduce((a, r) => a + Number(r.total_qty ?? 0), 0));
+  // one line per milk, so each quantity sits beside its own milk
+  const linesFor = (rs: any[]) => rs.flatMap((r, i) => {
+    const ls = (r.lines ?? []).filter((l: any) => Number(l.qty) > 0);
+    const head = [i + 1, ...(days.length > 1 ? [fmtDate(r.required_date)] : []), r.indent_no, siteText(r) + (r.notes ? `\nNote: ${r.notes}` : '')];
+    return (ls.length ? ls : [{ item_name: 'None', qty: 0 }]).map((l: any, k: number) =>
+      [...(k ? head.map(() => '') : head), l.item_name, litres(l.qty), k ? '' : litres(r.total_qty)]);
+  });
   const dayText = days.length === 1 ? fmtDate(days[0]) : `${fmtDate(days[0])} to ${fmtDate(days[days.length - 1])}`;
   const no = rows.length === 1 ? rows[0].indent_no : `MILK-LIST-${days[0]}`;
   return downloadPdf({
     title: rows.length === 1 ? 'MILK INDENT' : 'MILK INDENT LIST', number: no, date: fmtDate(new Date().toLocaleDateString('en-CA')),
     parties: [
       ...(oneVendor ? [{ label: 'Vendor', lines: [oneVendor.vendor_name, oneVendor.vendor_address, oneVendor.vendor_phone && `Ph: ${oneVendor.vendor_phone}`] }] : []),
-      { label: 'Needed on', lines: [dayText, `${uniq((r) => r.site_id).length} site(s), ${rows.length} indent(s)`] },
+      { label: 'Needed on', lines: [dayText] },
+      ...(rows.length > 1 ? [{ label: 'Sites', lines: [`${uniq((r) => r.site_id).length} (${rows.length} indents)`] }] : []),
     ],
     meta: [['Approved by', uniq((r) => r.approved_by_name).join(', ')]],
-    columns: [{ header: '#' }, ...(days.length > 1 ? [{ header: 'Needed on' }] : []), { header: 'Indent' }, { header: 'Site' }, ...(showVendor ? [{ header: 'Vendor' }] : []),
-      { header: 'Milk' }, { header: 'Quantity', align: 'right' as const, nowrap: true }, { header: 'Total', align: 'right' as const, nowrap: true }],
-    // one row per milk, so a long name that wraps stays beside its own quantity
-    rows: rows.flatMap((r, i) => {
-      const ls = (r.lines ?? []).filter((l: any) => Number(l.qty) > 0);
-      const head = [i + 1, ...(days.length > 1 ? [fmtDate(r.required_date)] : []), r.indent_no, [r.site_code, r.site_name, r.client_name].filter(Boolean).join(' - ') + (r.notes ? `\nNote: ${r.notes}` : ''),
-        ...(showVendor ? [r.vendor_name ?? 'Not mapped'] : [])];
-      return (ls.length ? ls : [{ item_name: 'None', qty: 0 }]).map((l: any, k: number) =>
-        [...(k ? head.map(() => '') : head), l.item_name, litres(l.qty), k ? '' : litres(r.total_qty)]);
+    columns: [{ header: '#', width: 7 }, ...(days.length > 1 ? [{ header: 'Needed on', width: 17 }] : []), { header: 'Indent', width: 25 }, { header: 'Site' },
+      { header: 'Milk', width: 55 }, { header: 'Quantity', align: 'right' as const, width: 19 }, { header: 'Total', align: 'right' as const, width: 19 }],
+    rows: oneVendor ? linesFor(rows) : [],
+    sections: oneVendor ? undefined : [...new Set(rows.map((r) => r.vendor_name ?? ''))].sort((x, y) => Number(!x) - Number(!y) || x.localeCompare(y)).map((v) => {
+      const rs = rows.filter((r) => (r.vendor_name ?? '') === v);
+      const sites = new Set(rs.map((r) => r.site_id)).size;
+      return { title: v ? `Vendor: ${v}` : 'Vendor: not mapped', note: `${sites} ${sites === 1 ? 'site' : 'sites'}, ${litresOf(rs)}`, rows: linesFor(rs) };
     }),
-    totals: [...milkTotals(rows).filter(([, v]) => v > 0).map(([name, v]): [string, string] => [name, litres(v)]), ['Total milk', litres(rows.reduce((a, r) => a + Number(r.total_qty ?? 0), 0))]],
-    signatures: ['Prepared by', 'Approved by (Ops Head)', 'Received by (vendor)'], filename: `${no}.pdf`,
+    // a single indent already shows each milk once
+    totals: [...milkTotals(rows).filter(([, v]) => v > 0 && rows.length > 1).map(([name, v]): [string, string] => [name, litres(v)]), ['Total milk', litresOf(rows)]],
+    signatures: ['Prepared by', 'Approved by (Ops Head)', 'Received by (vendor)'], compact: true, filename: `${no}.pdf`,
   });
 }
 

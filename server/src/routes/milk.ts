@@ -45,6 +45,13 @@ async function readBody(c: PoolClient, body: any, siteId: number) {
   if (new Set(ids).size !== ids.length) throw bad('A milk product appears twice');
   const milk = await q<{ id: number }>('SELECT id FROM items WHERE id = ANY($1) AND is_milk AND active', [ids], c);
   if (milk.length !== ids.length) throw bad('Only milk products can go on a milk indent');
+  // a site with vendors mapped to it orders only what they supply; a vendor with no products listed supplies any
+  const wrong = await q<{ name: string }>(
+    `WITH mapped AS (SELECT v.id FROM vendors v JOIN vendor_sites vs ON vs.vendor_id=v.id AND vs.site_id=$2 WHERE v.active)
+     SELECT i.name FROM items i WHERE i.id = ANY($1) AND EXISTS (SELECT 1 FROM mapped)
+       AND NOT EXISTS (SELECT 1 FROM mapped m WHERE NOT EXISTS (SELECT 1 FROM vendor_items x WHERE x.vendor_id=m.id)
+         OR EXISTS (SELECT 1 FROM vendor_items x WHERE x.vendor_id=m.id AND x.item_id=i.id)) ORDER BY i.name`, [ids, siteId], c);
+  if (wrong.length) throw bad(`The milk vendor for this site does not supply ${wrong.map((x) => x.name).join(', ')}`);
   return { vendorId: await onlyVendorFor(c, ids, siteId), day, ls };
 }
 
