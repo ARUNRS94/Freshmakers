@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
-import { useLookups, useSite, useUnsavedWarning } from '../lib/hooks';
-import { addDays, money, serves, supplies, today } from '../lib/format';
+import { useSite, useUnsavedWarning } from '../lib/hooks';
+import { addDays, money, today } from '../lib/format';
 import { Card, ErrorBox, PageHeader, useToast } from '../components/ui';
 import { Field, Input, Select } from '../components/Form';
 import { validLines, type Line } from '../components/LineItems';
@@ -13,12 +13,10 @@ const MODES = [{ value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' },
 export default function LocalPurchaseForm() {
   const [sp] = useSearchParams();
   const indentId = sp.get('indent_id') ?? undefined;
-  const lk = useLookups();
   const nav = useNavigate();
   const toast = useToast();
   const [siteOverride, setSiteOverride] = useState(sp.get('site_id') ?? '');
   const [siteId, chooseSite] = useSite(siteOverride);
-  const [pickedVendor, setPickedVendor] = useState('');
   const [date, setDate] = useState(today());
   const [reason, setReason] = useState(indentId ? 'SHORTAGE' : 'ROUTINE');
   const [mode, setMode] = useState('CASH');
@@ -26,10 +24,6 @@ export default function LocalPurchaseForm() {
   const [lines, setLines] = useState<Line[]>([]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-
-  const vendors = (lk?.vendors ?? []).filter((v) => serves(v, siteId)).sort((a, b) => Number(b.vendor_type === 'LOCAL_MARKET') - Number(a.vendor_type === 'LOCAL_MARKET'));
-  const vendorId = vendors.some((v) => String(v.id) === pickedVendor) ? pickedVendor : String(vendors[0]?.id ?? '');
-  const vendor = vendors.find((v) => String(v.id) === vendorId);
 
   useEffect(() => {
     if (!indentId) return;
@@ -50,12 +44,11 @@ export default function LocalPurchaseForm() {
     setErr('');
     const ls = validLines(lines);
     if (!siteId) return fail('Choose a site');
-    if (!vendorId) return fail('Choose where it was bought from');
     if (!ls.length) return fail('Enter a quantity for at least one item');
     if (ls.some((l) => l.rate === '' || l.rate === undefined)) return fail('Enter the rate paid for every item');
     setBusy(true);
     try {
-      await api('/local-purchases', { body: { site_id: Number(siteId), vendor_id: Number(vendorId), purchase_date: date, reason, payment_mode: mode, bill_no: billNo,
+      await api('/local-purchases', { body: { site_id: Number(siteId), purchase_date: date, reason, payment_mode: mode, bill_no: billNo,
         indent_id: indentId ? Number(indentId) : undefined, lines: ls.map((l) => ({ item_id: Number(l.item_id), qty: Number(l.qty), rate: Number(l.rate) })) } });
       toast('Purchase recorded and stock updated');
       if (another) {
@@ -86,13 +79,10 @@ export default function LocalPurchaseForm() {
             <Input type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
           </div>
           <div className="entry-head">
-            <div className="site">
-              <Select value={vendorId} aria-label="Bought from" onChange={(e) => setPickedVendor(e.target.value)}
-                options={vendors.map((v) => ({ value: v.id, label: `${v.name}${v.vendor_type === 'LOCAL_MARKET' ? '' : ' (vendor)'}` }))} />
-            </div>
+            <div className="site"><div className="input input-static" aria-label="Bought from">Local Vendor</div></div>
             <Seg label="Payment" value={mode} onChange={setMode} options={MODES} />
           </div>
-          <ItemSheet lines={lines} onChange={setLines} withRate leadCategory="STORE" allow={(i) => !vendor || supplies(vendor, i.id)} />
+          <ItemSheet lines={lines} onChange={setLines} withRate leadCategory="STORE" />
           <details className="more-details">
             <summary>Reason and bill number</summary>
             <div className="form-grid">

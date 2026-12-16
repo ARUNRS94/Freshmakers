@@ -573,8 +573,16 @@ r.get('/local-purchases', async (req, res) => {
      ${w.sql} ORDER BY lp.purchase_date DESC, lp.id DESC LIMIT 1000`, w.params));
 });
 
+/** Local purchases come from whichever shop is near the site, so they are all recorded under one vendor */
+async function localVendor(c: PoolClient): Promise<{ id: number; payment_terms_days: number }> {
+  const find = () => one<{ id: number; payment_terms_days: number }>(`SELECT id, payment_terms_days FROM vendors WHERE lower(name)='local vendor' ORDER BY active DESC, id LIMIT 1`, [], c);
+  const known = await find();
+  if (known) return known;
+  await c.query(`INSERT INTO vendors(code,name,vendor_type,payment_terms_days,lead_time_days) VALUES ('LOCAL-VENDOR','Local Vendor','LOCAL_MARKET',0,0) ON CONFLICT DO NOTHING`);
+  return must((await find()) ?? undefined, 'Local Vendor');
+}
+
 r.post('/local-purchases', need('local_purchases'), async (req, res) => {
-  const vendorId = must(num(req.body.vendor_id), 'Vendor / shop');
   const siteId = num(req.body.site_id) ?? null;
   const whId = num(req.body.warehouse_id) ?? null;
   if (!siteId === !whId) throw bad('Choose a site or warehouse');
@@ -584,8 +592,7 @@ r.post('/local-purchases', need('local_purchases'), async (req, res) => {
   const ls = lines<any>(req.body.lines);
   const mode = req.body.payment_mode ?? 'CASH';
   const id = await tx(async (c) => {
-    if (siteId) await assertVendorServes(c, vendorId, siteId);
-    await assertVendorSupplies(c, vendorId, ls.map((l) => Number(l.item_id)).filter(Boolean));
+    const { id: vendorId, payment_terms_days: terms } = await localVendor(c);
     const no = await nextDocNo('LP', c);
     const indentId = num(req.body.indent_id) ?? null;
     const lp = await one<any>(
@@ -606,10 +613,9 @@ r.post('/local-purchases', need('local_purchases'), async (req, res) => {
       amount += amt;
       billLines.push({ item_id: l.item_id, qty, rate, amt });
     }
-    const v = await one<any>('SELECT payment_terms_days FROM vendors WHERE id=$1', [vendorId], c);
     const bill = await one<any>(
       `INSERT INTO vendor_bills(bill_no,vendor_id,bill_date,due_date,lp_id,amount) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-      [req.body.bill_no || no, vendorId, d, mode === 'CREDIT' ? addDays(d, v?.payment_terms_days ?? 0) : d, lp.id, amount], c);
+      [req.body.bill_no || no, vendorId, d, mode === 'CREDIT' ? addDays(d, terms ?? 0) : d, lp.id, amount], c);
     for (const b of billLines)
       await c.query('INSERT INTO vendor_bill_lines(bill_id,item_id,qty,rate,amount) VALUES ($1,$2,$3,$4,$5)', [bill.id, b.item_id, b.qty, b.rate, b.amt]);
     if (mode !== 'CREDIT' && amount > 0)

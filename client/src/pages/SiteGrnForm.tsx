@@ -29,7 +29,7 @@ export default function SiteGrnForm() {
   const page = `/${milk ? 'milk' : 'indents'}/${id}`;
   const qty = (v: unknown, uom?: string) => (milk ? litres(v) : plainQty(v, uom));
   // only vendors who deliver to this site and supply something on this indent, plus the one it was ordered from
-  const vendors = (lk?.vendors ?? []).filter((v) => v.id === d?.vendor_id || (serves(v, d?.site_id) && (d?.lines ?? []).some((l: any) => supplies(v, l.item_id)))).sort((a, b) => Number(a.vendor_type !== 'REGULAR') - Number(b.vendor_type !== 'REGULAR'));
+  const vendors = (lk?.vendors ?? []).filter((v) => v.id === d?.vendor_id || (v.vendor_type !== 'LOCAL_MARKET' && serves(v, d?.site_id) && (d?.lines ?? []).some((l: any) => supplies(v, l.item_id)))).sort((a, b) => Number(a.vendor_type !== 'REGULAR') - Number(b.vendor_type !== 'REGULAR'));
   // with several possible vendors nobody is assumed, since a bill is raised in the vendor's name
   const vendor = vendorId || String(d?.likely_vendor_id ?? (vendors.length === 1 ? vendors[0].id : ''));
   const chosen = vendors.find((v) => String(v.id) === vendor);
