@@ -75,12 +75,20 @@ export function siteGrnPdf(r: any) {
 
 /** Approved milk indents as one list: a row per site, with the litres of each milk added up at the end */
 export function milkListPdf(list: any[]) {
-  const rows = [...list].sort((a, b) => String(a.required_date).localeCompare(b.required_date) || String(a.vendor_name ?? '').localeCompare(b.vendor_name ?? '') || String(a.site_code).localeCompare(b.site_code));
+  // the vendor on the indent, else the one who delivered, else whoever is mapped to the site
+  const withVendor = list.map((r) => {
+    if (r.vendor_name) return r;
+    const delivered = [...new Set((r.site_receipts ?? []).map((x: any) => x.vendor_name))].join(', ');
+    const mapped: any[] = delivered ? [] : r.site_vendors ?? [];
+    const only = mapped.length === 1 ? mapped[0] : null;
+    return { ...r, vendor_name: delivered || mapped.map((v) => v.name).join(' / ') || null, vendor_address: only?.address, vendor_phone: only?.phone };
+  });
+  const rows = withVendor.sort((a, b) => String(a.required_date).localeCompare(b.required_date) || String(a.vendor_name ?? '').localeCompare(b.vendor_name ?? '') || String(a.site_code).localeCompare(b.site_code));
   const uniq = (f: (r: any) => any) => [...new Set(rows.map(f).filter(Boolean))] as string[];
   const days = uniq((r) => r.required_date);
-  const oneVendor = uniq((r) => r.vendor_id ?? 'none').length === 1 && rows[0].vendor_id ? rows[0] : null;
-  // the vendor is often only known when the milk arrives
-  const showVendor = !oneVendor && rows.some((r) => r.vendor_id);
+  // one vendor for everything goes at the top; otherwise each site shows its own
+  const oneVendor = rows[0].vendor_name && rows.every((r) => r.vendor_name === rows[0].vendor_name) ? rows[0] : null;
+  const showVendor = !oneVendor;
   const dayText = days.length === 1 ? fmtDate(days[0]) : `${fmtDate(days[0])} to ${fmtDate(days[days.length - 1])}`;
   const no = rows.length === 1 ? rows[0].indent_no : `MILK-LIST-${days[0]}`;
   return downloadPdf({
@@ -96,7 +104,7 @@ export function milkListPdf(list: any[]) {
     rows: rows.flatMap((r, i) => {
       const ls = (r.lines ?? []).filter((l: any) => Number(l.qty) > 0);
       const head = [i + 1, ...(days.length > 1 ? [fmtDate(r.required_date)] : []), r.indent_no, [r.site_code, r.site_name, r.client_name].filter(Boolean).join(' - ') + (r.notes ? `\nNote: ${r.notes}` : ''),
-        ...(showVendor ? [r.vendor_id ? r.vendor_name : ''] : [])];
+        ...(showVendor ? [r.vendor_name ?? 'Not mapped'] : [])];
       return (ls.length ? ls : [{ item_name: 'None', qty: 0 }]).map((l: any, k: number) =>
         [...(k ? head.map(() => '') : head), l.item_name, litres(l.qty), k ? '' : litres(r.total_qty)]);
     }),

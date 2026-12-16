@@ -74,7 +74,7 @@ r.get('/indents/:id', async (req, res) => {
   const ind = await loadIndent(Number(req.params.id), req.user);
   const [head] = await q(
     `SELECT i.*, s.code site_code, s.name site_name, s.client_id, c.name client_name, u.name created_by_name,
-            v.name vendor_name, v.phone vendor_phone, v.address vendor_address FROM indents i
+            v.name vendor_name, v.phone vendor_phone, v.address vendor_address, ${SITE_VENDORS} site_vendors FROM indents i
      JOIN sites s ON s.id=i.site_id JOIN clients c ON c.id=s.client_id LEFT JOIN vendors v ON v.id=i.vendor_id LEFT JOIN users u ON u.id=i.created_by WHERE i.id=$1`, [ind.id]);
   const [ls, approvals, dispatches, lps, pos] = await Promise.all([
     q(`SELECT l.*, it.code item_code, it.name item_name, it.uom, it.category, it.min_order_qty, it.is_milk,
@@ -132,6 +132,12 @@ export async function onlyVendorFor(c: Db, itemIds: number[], siteId: number): P
   const best = mapped.length ? mapped : rows;
   return best.length === 1 ? best[0].id : null;
 }
+
+/** For indent `i` with no vendor yet: the active vendors mapped to its site who supply something on it, as JSON */
+export const SITE_VENDORS = `(SELECT json_agg(json_build_object('id', mv.id, 'name', mv.name, 'phone', mv.phone, 'address', mv.address) ORDER BY mv.name)
+  FROM vendors mv JOIN vendor_sites ms ON ms.vendor_id=mv.id AND ms.site_id=i.site_id
+  WHERE mv.active AND (NOT EXISTS (SELECT 1 FROM vendor_items mi WHERE mi.vendor_id=mv.id)
+    OR EXISTS (SELECT 1 FROM vendor_items mi JOIN indent_lines ml ON ml.item_id=mi.item_id WHERE mi.vendor_id=mv.id AND ml.indent_id=i.id)))`;
 
 /** Milk does not keep, so it is only ordered for today or tomorrow */
 export function checkMilkDay(day: string) {

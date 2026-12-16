@@ -112,7 +112,7 @@ Each **item category** has a supply route. An indent that mixes routes is split 
 - **Rates on a site GRN:** the vendor's agreed rate for the receipt date is applied by the server and not shown. A rate is asked for only when none is agreed with that vendor. The site GRN PDF shows rates only to people who can view vendor rates or payables.
 - **Needed on:** milk can only be ordered for today or tomorrow. Other products can be ordered for any later date, and the planner leaves milk out of indents for later days.
 - **Flow:** Barista or Supervisor raises a milk indent (site, date, and a quantity against any of the milk products) → Ops Head approves, one by one or several at once → vendor delivers → site GRN adds the stock and creates the vendor bill. There is no SCM step. Nobody picks a vendor on the indent: it is filled in when exactly one vendor supplies everything on it to that site (a vendor mapped to the site comes before one with no sites listed), and otherwise chosen on the site GRN, which then lists only that vendor's milks at their agreed rates.
-- **PDF list:** *Milk → Milk indents* downloads the list on approval, or later from the Approved tab for a chosen day and vendor, with totals per product.
+- **PDF list:** *Milk → Milk indents* downloads the list on approval, or later from the Approved tab for a chosen day and vendor, with totals per product. It names the vendor for each site: the one on the indent or who delivered, else whoever is mapped to the site in Vendor master.
 - Milk on a general indent or from the planner is moved to its own milk indent on submit.
 - **Milk reports:** daily consumption, ordered against received, purchases, stock, vendor bills and dues, and vendor payments, with the usual grouping, filters and CSV.
 
