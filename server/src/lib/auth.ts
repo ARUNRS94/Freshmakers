@@ -127,9 +127,9 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
 export const hasAccess = (user: AuthUser, module: ModuleKey, level: Level = 'view') =>
   user.role === 'ADMIN' || !!user.access[module]?.[level];
 
-/** Milk indents have their own access, separate from every other indent */
-export const canSeeIndent = (user: AuthUser, kind: string) => hasAccess(user, kind === 'MILK' ? 'milk_indents' : 'indents');
-/** The kinds of indent someone can see, for `i.kind = ANY(…)` */
+/** Milk indents and local indents have their own access, separate from every other indent */
+export const canSeeIndent = (user: AuthUser, kind: string) => hasAccess(user, kind === 'MILK' ? 'milk_indents' : kind === 'LOCAL' ? 'local_purchases' : 'indents');
+/** The kinds of indent someone sees in lists, alerts and the dashboard, for `i.kind = ANY(…)`. Local ones stay on the Buy locally pages. */
 export const indentKinds = (user: AuthUser) => ['GENERAL', 'MILK'].filter((k) => canSeeIndent(user, k));
 
 export const need =
@@ -141,7 +141,7 @@ export const need =
 export function viewGate(req: Request, _res: Response, next: NextFunction) {
   if (req.method !== 'GET') return next();
   const gate = VIEW_GATES.find((g) => req.path === g.path || req.path.startsWith(g.path + '/'));
-  if (!gate || hasAccess(req.user, gate.module, gate.level) || (gate.orView && hasAccess(req.user, gate.orView)) || gate.orEdit?.some((m) => hasAccess(req.user, m, 'edit'))) return next();
+  if (!gate || hasAccess(req.user, gate.module, gate.level) || gate.orView?.some((m) => hasAccess(req.user, m)) || gate.orEdit?.some((m) => hasAccess(req.user, m, 'edit'))) return next();
   next(forbidden());
 }
 

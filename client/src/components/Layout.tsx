@@ -18,7 +18,7 @@ export const QUICK: NavItem[] = [
   { to: '/consumption', label: 'Daily consumption', icon: 'cup', module: 'consumption', level: 'edit' },
   { to: '/indents/new', label: 'New indent', icon: 'clipboard', module: 'indents', level: 'edit' },
   { to: '/milk/new', label: 'Milk indent', icon: 'drop', module: 'milk_indents', level: 'edit' },
-  { to: '/local-purchases/new', label: 'Local purchase', icon: 'store', module: 'local_purchases', level: 'edit' },
+  { to: '/local-purchases/new', label: 'Buy locally', icon: 'store', module: 'local_purchases', level: 'edit' },
 ];
 
 export const NAV: { group: string; items: NavItem[] }[] = [
@@ -31,6 +31,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { to: '/stock', label: 'Stock', icon: 'box', module: 'stock' },
     { to: '/indents', label: 'Indents', icon: 'clipboard', module: 'indents' },
     { to: '/planner', label: 'Tomorrow’s requirement', icon: 'target', module: 'planner' },
+    { to: '/local-purchases/new', label: 'Buy locally', icon: 'bag', module: 'local_purchases', level: 'edit' },
     { to: '/local-purchases', label: 'Local purchases', icon: 'store', module: 'local_purchases' },
     { to: '/stock-counts', label: 'Stock count', icon: 'list', module: 'stock_counts' },
     { to: '/transfers', label: 'Transfers', icon: 'swap', module: 'transfers' },
@@ -129,6 +130,7 @@ export function Layout() {
   const bottom = tabs.slice(0, 4);
   // a single milk indent belongs to the Milk indents page; Milk reports has its own entry
   const inMilk = loc.pathname.startsWith('/milk/') && loc.pathname !== '/milk/reports';
+  const buying = loc.pathname === '/local-purchases/new';
   const alertCount = alerts.data?.filter((a) => a.severity === 'high').length ?? 0;
 
   return (
@@ -150,7 +152,7 @@ export function Layout() {
               <div key={g.group} className="nav-group">
                 <div className="nav-group-label">{g.group}</div>
                 {items.map((i) => (
-                  <NavLink key={i.to} to={i.to} end={['/', '/masters', '/milk'].includes(i.to)} className={({ isActive }) => `nav-link ${isActive || (i.to === '/milk' && inMilk) ? 'active' : ''}`}>
+                  <NavLink key={i.to} to={i.to} end={['/', '/masters', '/milk'].includes(i.to)} className={({ isActive }) => `nav-link ${(isActive && !(i.to === '/local-purchases' && buying)) || (i.to === '/milk' && inMilk) ? 'active' : ''}`}>
                     <Icon name={i.icon} /> <span>{i.label}</span>
                     {i.to === '/alerts' && alertCount > 0 && <span className="pill pill-red">{alertCount}</span>}
                   </NavLink>
@@ -201,7 +203,7 @@ export function Layout() {
           {bottom.map((i) => (
             <NavLink key={i.to} to={i.to} end={['/', '/milk'].includes(i.to)}>
               <Icon name={i.icon} size={20} />
-              <span>{(i.to === '/milk/new' ? 'New milk' : i.label).replace('Daily consumption', 'Consumption').replace('Local purchase', 'Purchase').replace('Tomorrow’s requirement', 'Planner').replace('Purchase orders', 'POs').replace('Vendor ', '').replace('Customer ', '')}</span>
+              <span>{(i.to === '/milk/new' ? 'New milk' : i.label).replace('Daily consumption', 'Consumption').replace('Tomorrow’s requirement', 'Planner').replace('Purchase orders', 'POs').replace('Vendor ', '').replace('Customer ', '')}</span>
             </NavLink>
           ))}
           <button onClick={() => setOpen(true)}><Icon name="menu" size={20} /><span>More</span></button>

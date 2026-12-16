@@ -135,6 +135,66 @@ test('vendors are mapped to sites, and milk is only for today or tomorrow', asyn
   await call(`/vendors/${local.data.id}`, { method: 'PUT', body: { active: false } });
 });
 
+test('buy locally: no approval, then its own GRN with stock, bill, payment and photo', async () => {
+  const lk = (await call('/lookups')).data;
+  const [site, other] = lk.sites;
+  const shop = lk.vendors.find((v: any) => v.vendor_type === 'LOCAL_MARKET');
+  const milk = lk.items.find((i: any) => i.is_milk);
+  const dry = lk.items.find((i: any) => !i.is_milk);
+  const sup = await makeUser('SUPERVISOR', { site_ids: [site.id] });
+  const raise = (site_id: number) => call('/local-purchases/indents', { token: sup, body: { site_id, lines: [{ item_id: milk.id, qty_requested: 4 }, { item_id: dry.id, qty_requested: 2 }] } });
+  const stock = async () => Number((await db.query('SELECT COALESCE(SUM(qty),0) q FROM stock_ledger WHERE site_id=$1 AND item_id=$2', [site.id, dry.id])).rows[0].q);
+
+  assert.equal((await raise(other.id)).status, 403);
+  const ind = await raise(site.id);
+  assert.equal(ind.status, 201, JSON.stringify(ind.data));
+  const detail = async () => (await call(`/indents/${ind.data.id}`, { token: sup })).data;
+  let d = await detail();
+  assert.deepEqual([d.kind, d.status, d.chain.length, d.permissions.canReceive], ['LOCAL', 'APPROVED', 0, true]);
+  assert.ok((await call('/local-purchases/indents', { token: sup })).data.some((x: any) => x.id === ind.data.id));
+  assert.ok(!(await call('/indents', { token: sup })).data.some((x: any) => x.id === ind.data.id), 'kept out of the approval list');
+  assert.equal((await call(`/indents/${ind.data.id}/receive`, { body: { vendor_id: shop.id, lines: [{ indent_line_id: d.lines[0].id, qty: 1 }] } })).status, 400);
+
+  const receive = (lines: any[], more = {}) => call(`/local-purchases/indents/${ind.data.id}/receive`, { token: sup, body: { vendor_id: shop.id, payment_mode: 'CASH', lines, ...more } });
+  assert.equal((await receive([{ item_id: dry.id, qty: 1 }])).status, 400, 'a rate is needed');
+  assert.equal((await receive([{ item_id: 999999, qty: 1, rate: 1 }])).status, 400);
+  const before = await stock();
+  const grn = await receive([{ item_id: dry.id, qty: 1, rate: 50 }], { photos: ['data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1]).toString('base64')] });
+  assert.equal(grn.status, 201, JSON.stringify(grn.data));
+  assert.equal(await stock(), before + 1);
+  d = await detail();
+  assert.equal(d.status, 'PARTIAL');
+  assert.equal(d.local_purchases[0].photos.length, 1);
+  const bill = (await db.query(`SELECT b.amount, (SELECT SUM(amount) FROM vendor_payments p WHERE p.bill_id=b.id) paid FROM vendor_bills b WHERE lp_id=$1`, [grn.data.id])).rows[0];
+  assert.deepEqual([Number(bill.amount), Number(bill.paid)], [50, 50]);
+  assert.equal((await receive([{ item_id: dry.id, qty: 1, rate: 50 }, { item_id: milk.id, qty: 4, rate: 60 }])).status, 201);
+  assert.equal((await detail()).status, 'FULFILLED');
+  assert.equal((await receive([{ item_id: dry.id, qty: 1, rate: 50 }])).status, 400);
+  for (const key of ['indents', 'milk_indents', 'local_purchase']) assert.equal((await call(`/reports/${key}`)).status, 200, key);
+});
+
+test('the dashboard adds up indents and GRNs', async () => {
+  const lk = (await call('/lookups')).data;
+  const milk = lk.items.find((i: any) => i.is_milk);
+  const site = lk.sites[0];
+  const dash = async (more = '') => (await call(`/dashboard?site_id=${site.id}&item_id=${milk.id}${more}`)).data;
+  const litresIn = (rows: any[]) => Number(rows.find((x) => x.uom === milk.uom)?.qty ?? 0);
+  const a = await dash();
+  const ind = (await call('/milk/indents', { body: { site_id: site.id, required_date: day(0), lines: [{ item_id: milk.id, qty: 4 }] } })).data;
+  const b = await dash();
+  assert.equal(litresIn(b.indent.qty), litresIn(a.indent.qty) + 4);
+  assert.deepEqual([b.indent.n, b.open.n], [a.indent.n + 1, a.open.n + 1]);
+  const d = (await call(`/indents/${ind.id}`)).data;
+  const vendor = lk.vendors.find((v: any) => v.item_ids.includes(milk.id));
+  assert.equal((await call(`/indents/${ind.id}/receive`, { body: { vendor_id: vendor.id, lines: [{ indent_line_id: d.lines[0].id, qty: 3 }] } })).status, 201);
+  const c = await dash();
+  assert.equal(litresIn(c.grn.qty), litresIn(a.grn.qty) + 3);
+  assert.equal(Math.round(c.grn.value - a.grn.value), 3 * 56);
+  assert.equal(Math.round(c.indent.value - a.indent.value), 4 * 56);
+  assert.equal(c.open.n, a.open.n, 'delivered short by the vendor counts as done');
+  assert.equal((await dash('&category=SUPPLY')).open.n >= 0, true);
+});
+
 test('adding a user also adds the linked employee, and that is the only way to add one', async () => {
   const people = async () => (await call('/employees')).data as any[];
   const refused = await call('/employees', { body: { code: 'EMP777', name: 'Direct' } });

@@ -4,7 +4,7 @@ import { one, q } from './db.js';
 import { bad, notFound } from './http.js';
 
 /** The document a photo belongs to */
-export type PhotoParent = 'site_receipt_id' | 'grn_id' | 'dispatch_id';
+export type PhotoParent = 'site_receipt_id' | 'grn_id' | 'dispatch_id' | 'lp_id';
 
 // Vercel refuses request bodies over 4.5 MB, so the whole set has to stay under that once base64 encoded
 export const MAX_PHOTOS = 4;

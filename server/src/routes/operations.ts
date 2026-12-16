@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg';
 import { q, one, pool, tx, Where, nextDocNo, setting, type Db } from '../lib/db.js';
 import { need, assertSite, canAccessSite, canSeeIndent, indentKinds, hasAccess, siteFilters, type Role, type AuthUser } from '../lib/auth.js';
 import { bad, forbidden, notFound, date, num, must, today, addDays, arrivalTime, lines } from '../lib/http.js';
-import { postLedger, stockQty, avgCost, ensureStock, vendorRate, clientRate, refreshIndent, audit, customerTermsDays, assertVendorServes, assertVendorSupplies } from '../lib/stock.js';
+import { WAITING, postLedger, stockQty, avgCost, ensureStock, vendorRate, clientRate, refreshIndent, audit, customerTermsDays, assertVendorServes, assertVendorSupplies } from '../lib/stock.js';
 import { photoIds, savePhotos, sendPhoto } from '../lib/photos.js';
 
 const r = Router();
@@ -18,6 +18,7 @@ async function chain(): Promise<Role[]> {
 /** Milk needs the Ops Head only; other direct-from-vendor indents also need the SCM Manager before the site receives */
 async function chainFor(ind: { route: string; kind?: string }): Promise<Role[]> {
   if (ind.kind === 'MILK') return ['OPS_HEAD'];
+  if (ind.kind === 'LOCAL') return []; // bought by the site itself, with no approval
   const ch = await chain();
   return ind.route === 'DIRECT' && !ch.includes('SCM') ? [...ch, 'SCM'] : ch;
 }
@@ -66,7 +67,7 @@ r.get('/indents', async (req, res) => {
             COUNT(l.id)::int line_count,
             SUM(COALESCE(l.qty_approved,l.qty_requested)) total_qty,
             SUM(LEAST(l.qty_fulfilled, COALESCE(l.qty_approved,l.qty_requested))) fulfilled_qty,
-            (i.required_date < CURRENT_DATE AND i.status IN ('PENDING','APPROVED','PARTIAL')) overdue
+            (i.required_date < CURRENT_DATE AND ${WAITING}) overdue
      FROM indents i JOIN sites s ON s.id=i.site_id JOIN clients c ON c.id=s.client_id JOIN regions rg ON rg.id=s.region_id
      LEFT JOIN users u ON u.id=i.created_by LEFT JOIN indent_lines l ON l.indent_id=i.id
      ${APPROVED_BY}
@@ -89,7 +90,8 @@ r.get('/indents/:id', async (req, res) => {
        FROM indent_lines l JOIN items it ON it.id=l.item_id WHERE l.indent_id=$1 ORDER BY it.category, it.name`, [ind.id, ind.site_id]),
     q(`SELECT a.*, u.name user_name FROM indent_approvals a LEFT JOIN users u ON u.id=a.user_id WHERE indent_id=$1 ORDER BY acted_at`, [ind.id]),
     q(`SELECT id, dispatch_no, dispatch_date, status FROM dispatches WHERE indent_id=$1 ORDER BY id`, [ind.id]),
-    q(`SELECT id, lp_no, purchase_date FROM local_purchases WHERE indent_id=$1 ORDER BY id`, [ind.id]),
+    q(`SELECT lp.id, lp.lp_no, lp.purchase_date, lp.purchase_time, v.name vendor_name, ARRAY(SELECT p.id FROM grn_photos p WHERE p.lp_id=lp.id ORDER BY p.id) photos
+       FROM local_purchases lp JOIN vendors v ON v.id=lp.vendor_id WHERE lp.indent_id=$1 ORDER BY lp.id`, [ind.id]),
     q(`SELECT id, po_no, po_date, status FROM purchase_orders WHERE indent_id=$1 ORDER BY id`, [ind.id]),
   ]);
   const ch = await chainFor(ind);
@@ -99,7 +101,7 @@ r.get('/indents/:id', async (req, res) => {
   const canApprove = ind.status === 'PENDING' && (req.user.role === 'ADMIN' || req.user.role === ind.current_stage);
   // warehouse items go out on a delivery challan; direct items (milk) are received at the site
   const canFulfil = open && ind.route === 'WAREHOUSE' && hasAccess(req.user, 'dispatches', 'edit');
-  const canReceive = open && ind.route === 'DIRECT' && hasAccess(req.user, 'dispatch_receive', 'edit');
+  const canReceive = open && ind.route === 'DIRECT' && hasAccess(req.user, ind.kind === 'LOCAL' ? 'local_purchases' : 'dispatch_receive', 'edit');
   // the vendor may have been mapped to the site after the indent was raised
   const likelyVendor = ind.vendor_id ?? (canReceive ? await onlyVendorFor(pool, ls.map((l: any) => l.item_id), ind.site_id) : null);
   res.json({ ...head, likely_vendor_id: likelyVendor, lines: ls, approvals, dispatches, local_purchases: lps, purchase_orders: pos, site_receipts: receipts, chain: ch,
@@ -226,6 +228,7 @@ r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
   const ls = lines<any>(req.body.lines);
   const out = await tx(async (c) => {
     const ind = await loadIndent(Number(req.params.id), req.user, c);
+    if (ind.kind === 'LOCAL') throw bad('Receive this on its local GRN');
     if (ind.route !== 'DIRECT') throw bad('Warehouse items arrive on a delivery challan. Receive them from the DC.');
     if (!['APPROVED', 'PARTIAL'].includes(ind.status)) throw bad('This indent is not approved for receiving yet');
     const vendor = await one<{ payment_terms_days: number }>('SELECT payment_terms_days FROM vendors WHERE id=$1', [vendorId], c);
@@ -563,7 +566,7 @@ r.get('/local-purchases', async (req, res) => {
   if (req.query.from) w.add('lp.purchase_date >= ?', date(req.query.from));
   if (req.query.to) w.add('lp.purchase_date <= ?', date(req.query.to));
   res.json(await q(
-    `SELECT lp.*, v.name vendor_name, COALESCE(s.name, wh.name) location_name, c.name client_name, i.indent_no, u.name created_by_name,
+    `SELECT lp.*, v.name vendor_name, COALESCE(s.name, wh.name) location_name, ARRAY(SELECT p.id FROM grn_photos p WHERE p.lp_id=lp.id ORDER BY p.id) photos, c.name client_name, i.indent_no, u.name created_by_name,
             (SELECT SUM(qty*rate) FROM local_purchase_lines WHERE lp_id=lp.id) amount,
             (SELECT json_agg(json_build_object('item_name', it.name, 'qty', l.qty, 'rate', l.rate, 'uom', it.uom))
                FROM local_purchase_lines l JOIN items it ON it.id=l.item_id WHERE l.lp_id=lp.id) lines
@@ -573,58 +576,115 @@ r.get('/local-purchases', async (req, res) => {
      ${w.sql} ORDER BY lp.purchase_date DESC, lp.id DESC LIMIT 1000`, w.params));
 });
 
-/** Local purchases come from whichever shop is near the site, so they are all recorded under one vendor */
-async function localVendor(c: PoolClient): Promise<{ id: number; payment_terms_days: number }> {
-  const find = () => one<{ id: number; payment_terms_days: number }>(`SELECT id, payment_terms_days FROM vendors WHERE lower(name)='local vendor' ORDER BY active DESC, id LIMIT 1`, [], c);
-  const known = await find();
-  if (known) return known;
-  await c.query(`INSERT INTO vendors(code,name,vendor_type,payment_terms_days,lead_time_days) VALUES ('LOCAL-VENDOR','Local Vendor','LOCAL_MARKET',0,0) ON CONFLICT DO NOTHING`);
-  return must((await find()) ?? undefined, 'Local Vendor');
+interface LocalBuy { siteId: number | null; whId?: number | null; indentId: number | null; day: string; at?: string | null; body: any; lines: any[] }
+
+/** Records goods bought from a shop: stock, the bill, and its payment unless it is to be paid later */
+async function recordLocalPurchase(c: PoolClient, user: AuthUser, { siteId, whId = null, indentId, day, at = null, body, lines: ls }: LocalBuy) {
+  const vendorId = must(num(body.vendor_id), 'Vendor / shop');
+  const mode = body.payment_mode ?? 'CASH';
+  if (!PAY_MODES.includes(mode)) throw bad('Unknown payment mode');
+  if (siteId) await assertVendorServes(c, vendorId, siteId);
+  await assertVendorSupplies(c, vendorId, ls.map((l) => Number(l.item_id)).filter(Boolean));
+  const no = await nextDocNo('LP', c);
+  const lp = await one<any>(
+    `INSERT INTO local_purchases(lp_no,purchase_date,vendor_id,site_id,warehouse_id,indent_id,reason,bill_no,payment_mode,purchased_by,notes,created_by,purchase_time)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+    [no, day, vendorId, siteId, whId, indentId, body.reason ?? 'SHORTAGE', body.bill_no || null, mode,
+      body.purchased_by ?? user.name, body.notes ?? null, user.id, at], c);
+  let amount = 0;
+  const billLines = [];
+  for (const l of ls) {
+    const qty = Number(l.qty);
+    const rate = Number(l.rate);
+    if (!l.item_id || !(qty > 0) || l.rate === '' || l.rate == null || !(rate >= 0)) throw bad('Each line needs an item, quantity and rate');
+    await c.query('INSERT INTO local_purchase_lines(lp_id,item_id,qty,rate) VALUES ($1,$2,$3,$4)', [lp.id, l.item_id, qty, rate]);
+    await postLedger(c, [{ site_id: siteId, warehouse_id: whId, txn_date: day, item_id: l.item_id, qty, rate, txn_type: 'LOCAL_PURCHASE',
+      ref_type: 'LOCAL_PURCHASE', ref_id: lp.id, created_by: user.id }]);
+    const amt = Math.round(qty * rate * 100) / 100;
+    amount += amt;
+    billLines.push({ item_id: l.item_id, qty, rate, amt });
+  }
+  const v = await one<any>('SELECT payment_terms_days FROM vendors WHERE id=$1', [vendorId], c);
+  const bill = await one<any>(
+    `INSERT INTO vendor_bills(bill_no,vendor_id,bill_date,due_date,lp_id,amount) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+    [body.bill_no || no, vendorId, day, mode === 'CREDIT' ? addDays(day, v?.payment_terms_days ?? 0) : day, lp.id, amount], c);
+  for (const b of billLines)
+    await c.query('INSERT INTO vendor_bill_lines(bill_id,item_id,qty,rate,amount) VALUES ($1,$2,$3,$4,$5)', [bill.id, b.item_id, b.qty, b.rate, b.amt]);
+  if (mode !== 'CREDIT' && amount > 0)
+    await c.query(`INSERT INTO vendor_payments(vendor_id,bill_id,pay_date,amount,mode,reference,notes,created_by)
+                   VALUES ($1,$2,$3,$4,$5,$6,'Paid at purchase',$7)`, [vendorId, bill.id, day, amount, mode, no, user.id]);
+  if (indentId) await refreshIndent(c, indentId);
+  return { id: lp.id as number, lp_no: no };
 }
+const PAY_MODES = ['CASH', 'UPI', 'CARD', 'CREDIT'];
 
 r.post('/local-purchases', need('local_purchases'), async (req, res) => {
   const siteId = num(req.body.site_id) ?? null;
   const whId = num(req.body.warehouse_id) ?? null;
   if (!siteId === !whId) throw bad('Choose a site or warehouse');
   if (siteId) assertSite(req.user, siteId);
-  const d = date(req.body.purchase_date) ?? today();
-  if (d > today()) throw bad('Purchase date cannot be in the future');
+  const day = date(req.body.purchase_date) ?? today();
+  if (day > today()) throw bad('Purchase date cannot be in the future');
   const ls = lines<any>(req.body.lines);
-  const mode = req.body.payment_mode ?? 'CASH';
-  const id = await tx(async (c) => {
-    const { id: vendorId, payment_terms_days: terms } = await localVendor(c);
-    const no = await nextDocNo('LP', c);
-    const indentId = num(req.body.indent_id) ?? null;
-    const lp = await one<any>(
-      `INSERT INTO local_purchases(lp_no,purchase_date,vendor_id,site_id,warehouse_id,indent_id,reason,bill_no,payment_mode,purchased_by,notes,created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-      [no, d, vendorId, siteId, whId, indentId, req.body.reason ?? 'SHORTAGE', req.body.bill_no ?? null, mode,
-        req.body.purchased_by ?? req.user.name, req.body.notes ?? null, req.user.id], c);
-    let amount = 0;
-    const billLines = [];
-    for (const l of ls) {
-      const qty = Number(l.qty);
-      const rate = Number(l.rate);
-      if (!l.item_id || !(qty > 0) || !(rate >= 0)) throw bad('Each line needs an item, quantity and rate');
-      await c.query('INSERT INTO local_purchase_lines(lp_id,item_id,qty,rate) VALUES ($1,$2,$3,$4)', [lp.id, l.item_id, qty, rate]);
-      await postLedger(c, [{ site_id: siteId, warehouse_id: whId, txn_date: d, item_id: l.item_id, qty, rate, txn_type: 'LOCAL_PURCHASE',
-        ref_type: 'LOCAL_PURCHASE', ref_id: lp.id, created_by: req.user.id }]);
-      const amt = Math.round(qty * rate * 100) / 100;
-      amount += amt;
-      billLines.push({ item_id: l.item_id, qty, rate, amt });
-    }
-    const bill = await one<any>(
-      `INSERT INTO vendor_bills(bill_no,vendor_id,bill_date,due_date,lp_id,amount) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-      [req.body.bill_no || no, vendorId, d, mode === 'CREDIT' ? addDays(d, terms ?? 0) : d, lp.id, amount], c);
-    for (const b of billLines)
-      await c.query('INSERT INTO vendor_bill_lines(bill_id,item_id,qty,rate,amount) VALUES ($1,$2,$3,$4,$5)', [bill.id, b.item_id, b.qty, b.rate, b.amt]);
-    if (mode !== 'CREDIT' && amount > 0)
-      await c.query(`INSERT INTO vendor_payments(vendor_id,bill_id,pay_date,amount,mode,reference,notes,created_by)
-                     VALUES ($1,$2,$3,$4,$5,$6,'Paid at purchase',$7)`, [vendorId, bill.id, d, amount, mode, no, req.user.id]);
-    if (indentId) await refreshIndent(c, indentId);
-    return lp.id;
+  const out = await tx((c) => recordLocalPurchase(c, req.user, { siteId, whId, indentId: num(req.body.indent_id) ?? null, day, body: req.body, lines: ls }));
+  res.status(201).json({ id: out.id });
+});
+
+/* ------------------------------ Buy locally: a local indent needs no approval and goes straight to its GRN */
+/** Local indents still waiting for their GRN */
+r.get('/local-purchases/indents', async (req, res) => {
+  const w = siteFilters(req, new Where());
+  w.add(`i.kind='LOCAL' AND i.status='APPROVED'`);
+  res.json(await q(
+    `SELECT i.id, i.indent_no, i.indent_date, s.code site_code, s.name site_name, u.name created_by_name,
+            (SELECT json_agg(json_build_object('item_name', it.name, 'qty', l.qty_requested, 'uom', it.uom) ORDER BY it.name)
+               FROM indent_lines l JOIN items it ON it.id=l.item_id WHERE l.indent_id=i.id) lines
+     FROM indents i JOIN sites s ON s.id=i.site_id LEFT JOIN users u ON u.id=i.created_by
+     ${w.sql} ORDER BY i.id DESC LIMIT 200`, w.params));
+});
+
+r.post('/local-purchases/indents', need('local_purchases'), async (req, res) => {
+  const siteId = must(num(req.body.site_id), 'Site');
+  assertSite(req.user, siteId);
+  const ls = lines<any>(req.body.lines);
+  const out = await tx(async (c) => {
+    await validateIndentLines(c, ls);
+    const ind = (await one<{ id: number; indent_no: string }>(
+      `INSERT INTO indents(indent_no,site_id,required_date,notes,created_by,route,kind,status) VALUES ($1,$2,$3,$4,$5,'DIRECT','LOCAL','APPROVED') RETURNING id, indent_no`,
+      [await nextDocNo('LOC', c), siteId, today(), req.body.notes || null, req.user.id], c))!;
+    for (const l of ls)
+      await c.query('INSERT INTO indent_lines(indent_id,item_id,qty_requested,stock_at_request) VALUES ($1,$2,$3,$4)',
+        [ind.id, l.item_id, l.qty_requested, await stockQty(c, { site_id: siteId }, l.item_id)]);
+    await c.query(`INSERT INTO indent_approvals(indent_id,stage,action,user_id) VALUES ($1,$2,'SUBMIT',$3)`, [ind.id, req.user.role, req.user.id]);
+    return ind;
   });
-  res.status(201).json({ id });
+  res.status(201).json(out);
+});
+
+r.post('/local-purchases/indents/:id/receive', need('local_purchases'), async (req, res) => {
+  const day = date(req.body.receipt_date) ?? today();
+  if (day > today()) throw bad('Receipt date cannot be in the future');
+  const at = arrivalTime(req.body.receipt_time, day);
+  const ls = lines<any>(req.body.lines).filter((l) => Number(l.qty));
+  if (!ls.length) throw bad('Enter at least one received quantity');
+  const out = await tx(async (c) => {
+    const ind = await loadIndent(Number(req.params.id), req.user, c);
+    if (ind.kind !== 'LOCAL') throw bad('This is not a local indent');
+    if (!['APPROVED', 'PARTIAL'].includes(ind.status)) throw bad('This indent is already received or closed');
+    const on = new Set((await q<{ item_id: number }>('SELECT item_id FROM indent_lines WHERE indent_id=$1', [ind.id], c)).map((x) => x.item_id));
+    if (ls.some((l) => !on.has(Number(l.item_id)))) throw bad('That item is not on this indent');
+    const lp = await recordLocalPurchase(c, req.user, { siteId: ind.site_id, indentId: ind.id, day, at, body: { ...req.body, reason: req.body.reason ?? 'ROUTINE' }, lines: ls });
+    await savePhotos(c, 'lp_id', lp.id, req.body.photos, req.user.id);
+    return lp;
+  });
+  res.status(201).json(out);
+});
+
+r.get('/local-purchases/:id/photos/:photoId', async (req, res) => {
+  const lp = await one<any>('SELECT id, site_id FROM local_purchases WHERE id=$1', [req.params.id]);
+  if (!lp) throw notFound('Local purchase');
+  if (lp.site_id) assertSite(req.user, lp.site_id);
+  await sendPhoto(res, 'lp_id', lp.id, req.params.photoId);
 });
 
 /* =============================================================== DISPATCH */

@@ -7,18 +7,19 @@ import { Card, ErrorBox, PageHeader, useToast } from '../components/ui';
 import { Field, Input, Select } from '../components/Form';
 import { validLines, type Line } from '../components/LineItems';
 import { ItemSheet, Seg, SiteSelect } from '../components/QuickEntry';
+import { PAY_MODES } from './LocalGrn';
 
-const MODES = [{ value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' }, { value: 'CARD', label: 'Card' }, { value: 'CREDIT', label: 'Pay later' }];
-
+/** Supply Chain buys what a warehouse indent is short of, and it counts towards that indent */
 export default function LocalPurchaseForm() {
   const [sp] = useSearchParams();
-  const indentId = sp.get('indent_id') ?? undefined;
+  const indentId = sp.get('indent_id');
+  const lk = useLookups();
   const nav = useNavigate();
   const toast = useToast();
   const [siteOverride, setSiteOverride] = useState(sp.get('site_id') ?? '');
   const [siteId, chooseSite] = useSite(siteOverride);
   const [date, setDate] = useState(today());
-  const [reason, setReason] = useState(indentId ? 'SHORTAGE' : 'ROUTINE');
+  const [reason, setReason] = useState('SHORTAGE');
   const [mode, setMode] = useState('CASH');
   const [billNo, setBillNo] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
@@ -40,7 +41,7 @@ export default function LocalPurchaseForm() {
     toast(message, 'err');
   };
 
-  const save = async (another: boolean) => {
+  const save = async () => {
     setErr('');
     const ls = validLines(lines);
     if (!siteId) return fail('Choose a site');
@@ -48,13 +49,10 @@ export default function LocalPurchaseForm() {
     if (ls.some((l) => l.rate === '' || l.rate === undefined)) return fail('Enter the rate paid for every item');
     setBusy(true);
     try {
-      await api('/local-purchases', { body: { site_id: Number(siteId), purchase_date: date, reason, payment_mode: mode, bill_no: billNo,
-        indent_id: indentId ? Number(indentId) : undefined, lines: ls.map((l) => ({ item_id: Number(l.item_id), qty: Number(l.qty), rate: Number(l.rate) })) } });
+      await api('/local-purchases', { body: { site_id: Number(siteId), vendor_id: Number(vendorId), purchase_date: date, reason, payment_mode: mode, bill_no: billNo,
+        indent_id: Number(indentId), lines: ls.map((l) => ({ item_id: Number(l.item_id), qty: Number(l.qty), rate: Number(l.rate) })) } });
       toast('Purchase recorded and stock updated');
-      if (another) {
-        setLines([]);
-        setBillNo('');
-      } else nav('/local-purchases');
+      nav(`/indents/${indentId}`);
     } catch (e: any) {
       fail(e.message);
     } finally {
@@ -69,18 +67,21 @@ export default function LocalPurchaseForm() {
 
   return (
     <>
-      <PageHeader title={indentId ? 'Local purchase against indent' : 'Record local purchase'} subtitle="Enter what you bought and the rate paid. Stock updates as soon as you save." back="/local-purchases" />
+      <PageHeader title="Local purchase against indent" subtitle="Enter what you bought and the rate paid. Stock updates as soon as you save." back={`/indents/${indentId}`} />
       <Card>
         <div className="stack" style={{ gap: '.75rem' }}>
           <ErrorBox>{err}</ErrorBox>
           <div className="entry-head">
-            <div className="site"><SiteSelect value={siteId} disabled={!!indentId} onChange={(v) => { setSiteOverride(v); chooseSite(v); }} /></div>
+            <div className="site"><SiteSelect value={siteId} disabled onChange={(v) => { setSiteOverride(v); chooseSite(v); }} /></div>
             <Seg label="Day" value={date} onChange={setDate} options={[{ value: yesterday, label: 'Yesterday' }, { value: today(), label: 'Today' }]} />
             <Input type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
           </div>
           <div className="entry-head">
-            <div className="site"><div className="input input-static" aria-label="Bought from">Local Vendor</div></div>
-            <Seg label="Payment" value={mode} onChange={setMode} options={MODES} />
+            <div className="site">
+              <Select value={vendorId} aria-label="Bought from" onChange={(e) => setPickedVendor(e.target.value)}
+                options={vendors.map((v) => ({ value: v.id, label: `${v.name}${v.vendor_type === 'LOCAL_MARKET' ? '' : ' (vendor)'}` }))} />
+            </div>
+            <Seg label="Payment" value={mode} onChange={setMode} options={PAY_MODES} />
           </div>
           <ItemSheet lines={lines} onChange={setLines} withRate leadCategory="STORE" />
           <details className="more-details">
@@ -96,8 +97,7 @@ export default function LocalPurchaseForm() {
       </Card>
       <div className="action-bar">
         <span className="small grow"><strong>Total {money(total, true)}</strong> <span className="muted">· {picked.length} {picked.length === 1 ? 'item' : 'items'}</span></span>
-        {!indentId && <button className="btn btn-ghost" disabled={busy} onClick={() => save(true)}>Save &amp; add another</button>}
-        <button className="btn" disabled={busy} onClick={() => save(false)}>{busy ? 'Saving…' : 'Save purchase'}</button>
+        <button className="btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save purchase'}</button>
       </div>
     </>
   );

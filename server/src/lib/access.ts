@@ -26,7 +26,7 @@ export const MODULES = [
   { key: 'milk_indents', label: 'Milk indents (view and raise)', group: 'Milk', view: [...SITE_ENTRY, 'CBO', 'SCM', WH], edit: RAISERS },
   { key: 'milk_reports', label: 'Milk reports', group: 'Milk', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM', 'FINANCE'] },
   { key: 'planner', label: 'Tomorrow’s requirement', group: 'Site operations', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM'] },
-  { key: 'local_purchases', label: 'Local purchases', group: 'Site operations', view: [...RAISERS, 'CBO'], edit: RAISERS },
+  { key: 'local_purchases', label: 'Buy locally (raise, GRN and purchases)', group: 'Site operations', view: [...RAISERS, 'CBO'], edit: RAISERS },
   { key: 'stock_counts', label: 'Stock count', group: 'Site operations', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'SCM', WH], edit: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'SCM', WH] },
   { key: 'transfers', label: 'Transfers (submit)', group: 'Site operations', view: ['SUPERVISOR', 'OPS_HEAD', 'SCM', WH], edit: ['SUPERVISOR', 'OPS_HEAD', 'SCM'] },
   { key: 'transfer_approve', label: 'Approve transfers', group: 'Site operations', edit: ['SCM'] },
@@ -67,8 +67,8 @@ interface Gate {
   path: string;
   module: ModuleKey;
   level?: Level;
-  /** view access to this module also opens the path; the route then limits what is returned */
-  orView?: ModuleKey;
+  /** view access to any of these modules also opens the path; the route then limits what is returned */
+  orView?: ModuleKey[];
   /** edit access to any of these modules also opens the path */
   orEdit?: ModuleKey[];
 }
@@ -78,7 +78,7 @@ export const VIEW_GATES: Gate[] = [
   { path: '/dashboard', module: 'dashboard' },
   { path: '/consumption', module: 'consumption' },
   { path: '/stock', module: 'stock' },
-  { path: '/indents', module: 'indents', orView: 'milk_indents' },
+  { path: '/indents', module: 'indents', orView: ['milk_indents', 'local_purchases'] },
   { path: '/milk', module: 'milk_indents' },
   // the indent form shows stock and suggested quantities from the planner
   { path: '/planner', module: 'planner', orEdit: ['indents', 'milk_indents'] },
@@ -89,7 +89,7 @@ export const VIEW_GATES: Gate[] = [
   { path: '/purchase-orders', module: 'purchase_orders' },
   { path: '/purchase-orders-helper', module: 'purchase_orders', level: 'edit' },
   { path: '/grns', module: 'purchase_orders' },
-  { path: '/site-receipts', module: 'indents', orView: 'milk_indents' },
+  { path: '/site-receipts', module: 'indents', orView: ['milk_indents'] },
   { path: '/finance/vendor-bills', module: 'payables' },
   { path: '/finance/vendor-payments', module: 'payables' },
   { path: '/finance/client-invoices', module: 'receivables' },
@@ -100,7 +100,7 @@ export const VIEW_GATES: Gate[] = [
   { path: '/employees', module: 'employees' },
   { path: '/deployment-gaps', module: 'employees' },
   { path: '/deployments', module: 'deployments' },
-  { path: '/reports', module: 'reports', orView: 'milk_reports' },
+  { path: '/reports', module: 'reports', orView: ['milk_reports'] },
   { path: '/regions', module: 'regions' },
   { path: '/clients', module: 'customers' },
   { path: '/sites', module: 'sites' },

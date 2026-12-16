@@ -93,7 +93,9 @@ Each **item category** has a supply route. An indent that mixes routes is split 
 |---|---|
 | **Via warehouse** (e.g. coffee) | Supervisor raises indent → Ops Head approves → Warehouse Executive creates a **delivery challan (DC)** from warehouse stock, partial quantities allowed → SCM Manager approves the DC (stock leaves the warehouse) → site **GRN** confirms what arrived → customer invoice is raised automatically |
 | **Direct from vendor** | Supervisor raises indent → Ops Head approves → SCM Manager approves → vendor delivers → site **GRN** records vendor, quantity and rate (stock in, vendor bill created) |
+| **Buy locally** | Site raises a **local indent** for any product on the *Buy locally* page → no approval → **local GRN** records the shop, quantity, rate, payment, time and photos (stock in, bill created, and paid unless *Pay later*) |
 
+- **Received short:** an indent whose GRN is below the ordered quantity shows as *Fulfilled with less qty*; the rest can still be received until the indent is closed. The milk indent PDF shows ordered and received litres once a GRN is in.
 - **Warehouse stock** comes in on a **PO to a vendor** and its **GRN into the warehouse**, and from site transfers back to the warehouse. It goes out on approved DCs.
 - **GRN photos:** up to 4 photos (bill or goods) can be taken or uploaded while entering a site GRN, a PO GRN or a DC receipt. The app shrinks them before sending; they are stored in the database and opened from the GRN.
 - **Transfers** run site → site or site → warehouse. A supervisor submits; stock moves only when the SCM Manager approves.

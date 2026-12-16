@@ -316,7 +316,7 @@ r.get('/planner', async (req, res) => {
                 WHERE d.status='IN_TRANSIT' GROUP BY 1,2) tr ON tr.site_id=k.site_id AND tr.item_id=k.item_id
      LEFT JOIN (SELECT ind.site_id, il.item_id, SUM(GREATEST(COALESCE(il.qty_approved,il.qty_requested)-il.qty_fulfilled,0)) pending
                 FROM indent_lines il JOIN indents ind ON ind.id=il.indent_id
-                WHERE ind.status IN ('PENDING','APPROVED','PARTIAL') AND ind.required_date <= ${fd}::date GROUP BY 1,2) pi
+                WHERE ind.status IN ('PENDING','APPROVED','PARTIAL') AND NOT (ind.kind='LOCAL' AND ind.status='PARTIAL') AND ind.required_date <= ${fd}::date GROUP BY 1,2) pi
                 ON pi.site_id=k.site_id AND pi.item_id=k.item_id
      LEFT JOIN (SELECT site_id, item_id, SUM(qty_used) used FROM consumption WHERE entry_date > CURRENT_DATE - ${lb}::int
                 GROUP BY 1,2) cons ON cons.site_id=k.site_id AND cons.item_id=k.item_id
