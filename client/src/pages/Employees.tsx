@@ -70,7 +70,7 @@ export function EmployeeMaster() {
       columns={[
         { key: 'name', label: 'Employee', primary: true, render: (r) => <span>{r.name} <span className="muted small">{r.code}</span></span> },
         { key: 'designation', label: 'Designation' }, { key: 'phone', label: 'Phone' },
-        { key: 'current_site_name', label: 'Deployed at', render: (r) => r.current_site_name ? <span>{r.current_site_name} <span className="muted small">{r.current_shift}</span></span> : <span className="text-warn">Not deployed</span> },
+        { key: 'current_site_name', label: 'Deployed at', render: (r) => r.current_site_name ? <span title={r.current_site_name}>{r.current_site_count > 2 ? `${r.current_site_count} sites` : r.current_site_name} <span className="muted small">{r.current_shift}</span></span> : <span className="text-warn">Not deployed</span> },
         { key: 'reports_to_name', label: 'Reports to', hideMobile: true },
         { key: 'monthly_salary', label: 'Monthly salary', align: 'right', hideMobile: true, render: (r) => (r.monthly_salary ? money(r.monthly_salary) : '—') },
         { key: 'room_rent', label: 'Room rent', align: 'right', hideMobile: true, render: (r) => (r.room_rent ? money(r.room_rent) : '—') },

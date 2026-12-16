@@ -144,10 +144,10 @@ r.use('/client-rates', crudRouter({
 r.use('/employees', crudRouter({
   table: 'employees', columns: ['code', 'name', 'designation', 'phone', 'email', 'joining_date', 'monthly_salary', 'room_rent', 'reports_to', 'active'],
   required: ['code', 'name'],
-  select: `SELECT t.*, d.site_id current_site_id, d.site_names current_site_name, d.shift current_shift,
+  select: `SELECT t.*, d.site_id current_site_id, d.site_names current_site_name, d.site_count current_site_count, d.shift current_shift,
                   lu.id login_user_id, COALESCE(lu.username, lu.email) login_name, lu.active login_active, lu.must_change_password login_pending, rt.name reports_to_name
            FROM employees t LEFT JOIN users lu ON lu.employee_id=t.id LEFT JOIN employees rt ON rt.id=t.reports_to
-           LEFT JOIN LATERAL (SELECT MIN(d.site_id) site_id, MIN(d.shift) shift, string_agg(s.name, ', ' ORDER BY s.name) site_names
+           LEFT JOIN LATERAL (SELECT MIN(d.site_id) site_id, COUNT(*)::int site_count, MIN(d.shift) shift, string_agg(s.name, ', ' ORDER BY s.name) site_names
              FROM deployments d JOIN sites s ON s.id=d.site_id
              WHERE d.employee_id=t.id AND d.from_date<=CURRENT_DATE AND (d.to_date IS NULL OR d.to_date>=CURRENT_DATE)) d ON TRUE`,
   search: ['t.name', 't.code', 't.phone', 'd.site_names'], filters: { designation: 't.designation' },

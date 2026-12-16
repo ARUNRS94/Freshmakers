@@ -17,8 +17,11 @@ export function MultiSelect({ value, options, onChange, label, disabled, note }:
   const [term, setTerm] = useState('');
   const [onlyPicked, setOnlyPicked] = useState(false);
   const picked = new Set((value ?? []).map(String));
+  // what was chosen when this opened is listed first; ticking others does not move them
+  const [first] = useState(picked);
   const words = term.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = options.filter((o) => (!onlyPicked || picked.has(String(o.value))) && words.every((w) => o.label.toLowerCase().includes(w)));
+  const ordered = [...options].sort((a, b) => Number(first.has(String(b.value))) - Number(first.has(String(a.value))));
+  const shown = ordered.filter((o) => (!onlyPicked || picked.has(String(o.value))) && words.every((w) => o.label.toLowerCase().includes(w)));
 
   const toggle = (v: string) => {
     const next = new Set(picked);
@@ -45,7 +48,7 @@ export function MultiSelect({ value, options, onChange, label, disabled, note }:
         </div>
       )}
       <div className="multi-list" role="group" aria-label={label}>
-        {!shown.length && <div className="muted small" style={{ padding: '.5rem' }}>No matches</div>}
+        {!shown.length && <div className="muted small" style={{ padding: '.5rem' }}>{options.length ? 'No matches' : picked.size ? 'Loading the list…' : 'Nothing to choose from yet'}</div>}
         {shown.map((o) => {
           const on = picked.has(String(o.value));
           const extra = note?.(o);
