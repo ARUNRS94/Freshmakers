@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import type { PoolClient } from 'pg';
-import { q, one, tx, Where, nextDocNo, setting } from '../lib/db.js';
+import { q, one, pool, tx, Where, nextDocNo, setting, type Db } from '../lib/db.js';
 import { need, assertSite, canAccessSite, hasAccess, siteFilters, type Role, type AuthUser } from '../lib/auth.js';
 import { bad, forbidden, notFound, date, num, must, today, addDays, lines } from '../lib/http.js';
-import { postLedger, stockQty, avgCost, ensureStock, vendorRate, clientRate, refreshIndent, audit, customerTermsDays, assertVendorSupplies } from '../lib/stock.js';
+import { postLedger, stockQty, avgCost, ensureStock, vendorRate, clientRate, refreshIndent, audit, customerTermsDays, assertVendorServes, assertVendorSupplies } from '../lib/stock.js';
 import { photoIds, savePhotos, sendPhoto } from '../lib/photos.js';
 
 const r = Router();
@@ -78,12 +78,11 @@ r.get('/indents/:id', async (req, res) => {
      JOIN sites s ON s.id=i.site_id JOIN clients c ON c.id=s.client_id LEFT JOIN vendors v ON v.id=i.vendor_id LEFT JOIN users u ON u.id=i.created_by WHERE i.id=$1`, [ind.id]);
   const [ls, approvals, dispatches, lps, pos] = await Promise.all([
     q(`SELECT l.*, it.code item_code, it.name item_name, it.uom, it.category, it.min_order_qty, it.is_milk,
-              (SELECT rate FROM vendor_item_rates vr WHERE vr.vendor_id=$3 AND vr.item_id=l.item_id AND vr.effective_from<=$4 ORDER BY vr.effective_from DESC LIMIT 1) vendor_rate,
-              (SELECT json_object_agg(a.vendor_id, a.rate) FROM (SELECT DISTINCT ON (vr.vendor_id) vr.vendor_id, vr.rate FROM vendor_item_rates vr
-                 WHERE vr.item_id=l.item_id AND vr.effective_from<=$4 ORDER BY vr.vendor_id, vr.effective_from DESC) a) vendor_rates,
+              (SELECT json_object_agg(a.vendor_id, a.since) FROM (SELECT vr.vendor_id, MIN(vr.effective_from)::text since FROM vendor_item_rates vr
+                 WHERE vr.item_id=l.item_id GROUP BY 1) a) agreed_since,
               COALESCE((SELECT SUM(qty) FROM stock_ledger x WHERE x.site_id=$2 AND x.item_id=l.item_id),0) site_stock,
               COALESCE((SELECT SUM(qty) FROM stock_ledger x WHERE x.warehouse_id IS NOT NULL AND x.item_id=l.item_id),0) wh_stock
-       FROM indent_lines l JOIN items it ON it.id=l.item_id WHERE l.indent_id=$1 ORDER BY it.category, it.name`, [ind.id, ind.site_id, ind.vendor_id, today()]),
+       FROM indent_lines l JOIN items it ON it.id=l.item_id WHERE l.indent_id=$1 ORDER BY it.category, it.name`, [ind.id, ind.site_id]),
     q(`SELECT a.*, u.name user_name FROM indent_approvals a LEFT JOIN users u ON u.id=a.user_id WHERE indent_id=$1 ORDER BY acted_at`, [ind.id]),
     q(`SELECT id, dispatch_no, dispatch_date, status FROM dispatches WHERE indent_id=$1 ORDER BY id`, [ind.id]),
     q(`SELECT id, lp_no, purchase_date FROM local_purchases WHERE indent_id=$1 ORDER BY id`, [ind.id]),
@@ -97,7 +96,9 @@ r.get('/indents/:id', async (req, res) => {
   // warehouse items go out on a delivery challan; direct items (milk) are received at the site
   const canFulfil = open && ind.route === 'WAREHOUSE' && hasAccess(req.user, 'dispatches', 'edit');
   const canReceive = open && ind.route === 'DIRECT' && hasAccess(req.user, 'dispatch_receive', 'edit');
-  res.json({ ...head, lines: ls, approvals, dispatches, local_purchases: lps, purchase_orders: pos, site_receipts: receipts, chain: ch,
+  // the vendor may have been mapped to the site after the indent was raised
+  const likelyVendor = ind.vendor_id ?? (canReceive ? await onlyVendorFor(pool, ls.map((l: any) => l.item_id), ind.site_id) : null);
+  res.json({ ...head, likely_vendor_id: likelyVendor, lines: ls, approvals, dispatches, local_purchases: lps, purchase_orders: pos, site_receipts: receipts, chain: ch,
     permissions: { canApprove, canFulfil, canReceive } });
 });
 
@@ -118,12 +119,23 @@ export async function submitIndent(c: PoolClient, ind: any, user: AuthUser) {
   await c.query(`INSERT INTO indent_approvals(indent_id,stage,action,user_id) VALUES ($1,$2,'SUBMIT',$3)`, [ind.id, user.role, user.id]);
 }
 
-/** The vendor for milk raised from the planner, when exactly one is mapped to every product; otherwise left to choose */
-export async function onlyVendorFor(c: PoolClient, itemIds: number[]): Promise<number | null> {
-  const rows = await q<{ id: number }>(
-    `SELECT v.id FROM vendors v JOIN vendor_items vi ON vi.vendor_id=v.id WHERE v.active AND vi.item_id = ANY($1) GROUP BY v.id HAVING COUNT(*) = $2`,
-    [itemIds, itemIds.length], c);
-  return rows.length === 1 ? rows[0].id : null;
+/** The vendor for a direct-supply indent, when only one can be meant: they are mapped to every product and deliver to the site.
+ *  Vendors mapped to the site itself come before vendors who are not limited to any sites. Null leaves it to be chosen. */
+export async function onlyVendorFor(c: Db, itemIds: number[], siteId: number): Promise<number | null> {
+  const rows = await q<{ id: number; mapped: boolean }>(
+    `SELECT v.id, EXISTS (SELECT 1 FROM vendor_sites vs WHERE vs.vendor_id=v.id AND vs.site_id=$3) mapped
+     FROM vendors v JOIN vendor_items vi ON vi.vendor_id=v.id WHERE v.active AND vi.item_id = ANY($1)
+       AND (NOT EXISTS (SELECT 1 FROM vendor_sites vs WHERE vs.vendor_id=v.id) OR EXISTS (SELECT 1 FROM vendor_sites vs WHERE vs.vendor_id=v.id AND vs.site_id=$3))
+     GROUP BY v.id HAVING COUNT(*) = $2`,
+    [itemIds, itemIds.length, siteId], c);
+  const mapped = rows.filter((v) => v.mapped);
+  const best = mapped.length ? mapped : rows;
+  return best.length === 1 ? best[0].id : null;
+}
+
+/** Milk does not keep, so it is only ordered for today or tomorrow */
+export function checkMilkDay(day: string) {
+  if (day < today() || day > addDays(today(), 1)) throw bad('Milk can only be ordered for today or tomorrow');
 }
 
 r.post('/indents', need('indents'), async (req, res) => {
@@ -146,11 +158,12 @@ r.post('/indents', need('indents'), async (req, res) => {
       const group = groups.get(route);
       if (!group) continue;
       const milk = route === 'MILK';
+      if (milk) checkMilkDay(reqDate);
       const no = await nextDocNo(milk ? 'MILK' : 'IND', c);
       const ind = await one<any>(
         `INSERT INTO indents(indent_no,site_id,required_date,priority,notes,created_by,route,kind,vendor_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
         [no, siteId, reqDate, req.body.priority ?? 'NORMAL', req.body.notes ?? null, req.user.id, milk ? 'DIRECT' : route, milk ? 'MILK' : 'GENERAL',
-          milk ? await onlyVendorFor(c, group.map((l) => Number(l.item_id))) : null], c);
+          milk ? await onlyVendorFor(c, group.map((l) => Number(l.item_id)), siteId) : null], c);
       for (const l of group) {
         const stock = await stockQty(c, { site_id: siteId }, l.item_id);
         await c.query(`INSERT INTO indent_lines(indent_id,item_id,qty_requested,stock_at_request,remarks) VALUES ($1,$2,$3,$4,$5)`,
@@ -205,9 +218,11 @@ r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
     if (!['APPROVED', 'PARTIAL'].includes(ind.status)) throw bad('This indent is not approved for receiving yet');
     const vendor = await one<{ payment_terms_days: number }>('SELECT payment_terms_days FROM vendors WHERE id=$1', [vendorId], c);
     if (!vendor) throw bad('Unknown vendor');
-    if (vendorId !== ind.vendor_id)
+    if (vendorId !== ind.vendor_id) {
+      await assertVendorServes(c, vendorId, ind.site_id);
       await assertVendorSupplies(c, vendorId, (await q<{ item_id: number }>('SELECT item_id FROM indent_lines WHERE indent_id=$1 AND id = ANY($2)',
         [ind.id, ls.filter((l) => Number(l.qty)).map((l) => Number(l.indent_line_id))], c)).map((x) => x.item_id));
+    }
     const no = await nextDocNo('SGRN', c);
     const sr = await one<{ id: number }>(
       `INSERT INTO site_receipts(receipt_no,receipt_date,indent_id,site_id,vendor_id,bill_no,notes,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
@@ -223,8 +238,9 @@ r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
       if (!il) throw bad('That item is not on this indent');
       const pending = Number(il.qty_approved ?? il.qty_requested) - Number(il.qty_fulfilled);
       if (qty > pending * 1.1 + 1e-9) throw bad(`${il.name}: received ${qty} but only ${pending} ${il.uom} is pending`);
+      // the agreed rate always applies; a rate is only taken from the person receiving when there is none
       const given = l.rate !== undefined && l.rate !== null && l.rate !== '';
-      const rate = given ? Number(l.rate) : (await vendorRate(c, vendorId, il.item_id, day))?.rate ?? il.std_purchase_rate;
+      const rate = (await vendorRate(c, vendorId, il.item_id, day))?.rate ?? (given ? Number(l.rate) : il.std_purchase_rate);
       if (!(rate >= 0)) throw bad('Rate cannot be negative');
       await c.query('INSERT INTO site_receipt_lines(receipt_id,indent_line_id,item_id,qty,rate) VALUES ($1,$2,$3,$4,$5)', [sr!.id, il.id, il.item_id, qty, rate]);
       await postLedger(c, [{ site_id: ind.site_id, txn_date: day, item_id: il.item_id, qty, rate, txn_type: 'GRN', ref_type: 'SITE_GRN', ref_id: sr!.id, created_by: req.user.id }]);
@@ -256,7 +272,9 @@ r.get('/site-receipts/:id', async (req, res) => {
   assertSite(req.user, sr.site_id);
   const ls = await q(`SELECT l.*, i.code item_code, i.name item_name, i.uom FROM site_receipt_lines l JOIN items i ON i.id=l.item_id
                       WHERE l.receipt_id=$1 ORDER BY l.id`, [sr.id]);
-  res.json({ ...sr, lines: ls });
+  // site staff receive goods without seeing what they cost
+  const showRates = hasAccess(req.user, 'vendor_rates', 'view') || hasAccess(req.user, 'payables', 'view');
+  res.json({ ...sr, lines: showRates ? ls : ls.map(({ rate: _rate, ...l }: any) => l) });
 });
 
 r.get('/site-receipts/:id/photos/:photoId', async (req, res) => {
@@ -278,6 +296,7 @@ r.post('/indents/:id/:action', async (req, res) => {
     switch (action) {
       case 'submit':
         if (ind.status !== 'DRAFT') throw bad('Indent already submitted');
+        if (ind.kind === 'MILK') checkMilkDay(String(ind.required_date));
         await submitIndent(c, ind, u);
         break;
       case 'approve':
@@ -408,6 +427,7 @@ r.post('/purchase-orders', need('purchase_orders'), async (req, res) => {
   const ls = lines<any>(req.body.lines);
   const poDate = date(req.body.po_date) ?? today();
   const result = await tx(async (c) => {
+    if (siteId) await assertVendorServes(c, vendorId, siteId);
     await assertVendorSupplies(c, vendorId, ls.map((l) => Number(l.item_id)).filter(Boolean));
     const warnings: string[] = [];
     const prepared = [];
@@ -549,6 +569,7 @@ r.post('/local-purchases', need('local_purchases'), async (req, res) => {
   const ls = lines<any>(req.body.lines);
   const mode = req.body.payment_mode ?? 'CASH';
   const id = await tx(async (c) => {
+    if (siteId) await assertVendorServes(c, vendorId, siteId);
     await assertVendorSupplies(c, vendorId, ls.map((l) => Number(l.item_id)).filter(Boolean));
     const no = await nextDocNo('LP', c);
     const indentId = num(req.body.indent_id) ?? null;

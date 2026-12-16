@@ -89,8 +89,45 @@ test('milk: raise, approve, receive, bill, use', async () => {
   assert.equal((await receive(2.25)).status, 201);
   assert.equal((await call(`/indents/${ind.data.id}`)).data.status, 'FULFILLED');
   const bills = (await call('/finance/vendor-bills')).data;
-  assert.equal(bills[0].amount, 135);
+  assert.equal(bills[0].amount, 126, 'the agreed rate of 56 applies, not the 60 that was sent');
+  const receipt = `/site-receipts/${detail.site_receipts[0]?.id ?? (await call(`/indents/${ind.data.id}`)).data.site_receipts[0].id}`;
+  assert.equal((await call(receipt)).data.lines[0].rate, 56);
+  assert.equal((await call(receipt, { token: barista })).data.lines[0].rate, undefined, 'site staff do not see the rate');
   assert.equal((await db.query('SELECT SUM(qty) q FROM stock_ledger WHERE site_id=$1 AND item_id=$2', [site.id, milk.id])).rows[0].q, 2.25);
+});
+
+test('vendors are mapped to sites, and milk is only for today or tomorrow', async () => {
+  const lk = (await call('/lookups')).data;
+  const milk = lk.items.find((i: any) => i.is_milk);
+  const [site, other] = lk.sites;
+  const first = lk.vendors.find((v: any) => v.item_ids.includes(milk.id));
+  const local = await call('/vendors', { body: { code: 'VSITE', name: 'Site Dairy', item_ids: [milk.id], site_ids: [site.id] } });
+  assert.equal(local.status, 201);
+  const raise = (site_id: number, n: number) => call('/milk/indents', { body: { site_id, required_date: day(n), lines: [{ item_id: milk.id, qty: 4 }] } });
+  const detail = async (id: number) => (await call(`/indents/${id}`)).data;
+
+  for (const n of [-1, 2, 5]) assert.equal((await raise(site.id, n)).status, 400);
+  assert.equal((await raise(site.id, 0)).status, 201);
+  const general = (item_id: number, n: number) => call('/indents', { body: { site_id: site.id, required_date: day(n), lines: [{ item_id, qty_requested: 1 }] } });
+  assert.equal((await general(lk.items.find((i: any) => !i.is_milk).id, 5)).status, 201, 'other products keep every date');
+  assert.equal((await general(milk.id, 5)).status, 400);
+
+  const here = await detail((await raise(site.id, 1)).data.id);
+  const there = await detail((await raise(other.id, 1)).data.id);
+  assert.equal(here.vendor_id, local.data.id, 'the vendor mapped to the site is filled in');
+  assert.equal(there.vendor_id, first.id, 'the other vendor does not deliver there');
+  assert.equal(JSON.stringify(here).includes('vendor_rate'), false);
+
+  const receive = (ind: any, vendor_id: number, rate?: number) => call(`/indents/${ind.id}/receive`, { body: { vendor_id, lines: [{ indent_line_id: ind.lines[0].id, qty: 4, rate }] } });
+  assert.match((await receive(there, local.data.id, 50)).data.error, /does not deliver to/);
+  assert.equal(here.lines[0].agreed_since?.[local.data.id], undefined);
+  assert.equal((await receive(here, local.data.id, 50)).status, 201);
+  assert.equal((await call('/finance/vendor-bills')).data.find((b: any) => b.vendor_id === local.data.id).amount, 200, 'no agreed rate, so the bill rate is used');
+
+  // mapping a vendor after the indent was raised still fills them in on the GRN
+  await db.query('UPDATE indents SET vendor_id=NULL WHERE id=$1', [there.id]);
+  assert.equal((await detail(there.id)).likely_vendor_id, first.id);
+  await call(`/vendors/${local.data.id}`, { method: 'PUT', body: { active: false } });
 });
 
 test('every import template works with its own examples, and an export imports back unchanged', async () => {
@@ -116,6 +153,7 @@ test('every import template works with its own examples, and an export imports b
   assert.equal(milk.is_milk, true);
   assert.deepEqual((await find('/vendors', 'V901')).item_ids, [milk.id]);
   assert.equal((await find('/employees', 'EMP9001')).reports_to_name, 'Sunita Verma');
+  assert.equal((await find('/vendors', 'V901')).site_ids.length, 1);
   const vendor = async (list: string) => load('vendors', `Code,Products Supplied\nV901,"${list}"`);
   assert.equal((await vendor('COCOA; milk-fc')).updated, 1);
   assert.equal((await find('/vendors', 'V901')).item_ids.length, 2);

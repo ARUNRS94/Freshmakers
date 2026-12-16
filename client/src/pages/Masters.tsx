@@ -21,6 +21,7 @@ export default function Masters() {
   const customers = (lk?.clients ?? []).map((c) => ({ value: c.id, label: c.name }));
   const items = (lk?.items ?? []).map((i) => ({ value: i.id, label: `${i.name} (${i.uom})` }));
   const allItems = (lk?.items ?? []).map((i) => ({ value: i.id, label: `${i.name} (${i.code})${i.is_milk ? ' · milk' : ''}` }));
+  const siteOptions = (lk?.sites ?? []).map((s) => ({ value: s.id, label: siteLabel(s) }));
   const vendors = (lk?.vendors ?? []).map((v) => ({ value: v.id, label: v.name }));
   const goodsTypes = (lk?.goods_types ?? []).map((g) => ({ value: g.code, label: g.name }));
   const unitOptions = (lk?.units ?? []).map((u) => ({ value: u.code, label: `${u.code} – ${u.name}` }));
@@ -181,6 +182,7 @@ export default function Masters() {
               { key: 'vendor_type', label: 'Type', render: (r) => <Badge>{r.vendor_type}</Badge> },
               { key: 'contact_person', label: 'Contact', render: (r) => <span>{r.contact_person ?? '—'}<br /><span className="muted small">{r.phone}</span></span> },
               { key: 'item_names', label: 'Products', render: (r) => (r.item_ids.length ? <span title={r.item_names}>{r.item_ids.length > 3 ? `${r.item_ids.length} products` : r.item_names}</span> : <span className="muted">Any</span>) },
+              { key: 'site_names', label: 'Sites', render: (r) => (r.site_ids.length ? <span title={r.site_names}>{r.site_ids.length > 2 ? `${r.site_ids.length} sites` : r.site_names}</span> : <span className="muted">Any</span>) },
               { key: 'payment_terms_text', label: 'Payment terms', render: (r) => r.payment_terms_text ?? `${r.payment_terms_days} days` },
               { key: 'lead_time_days', label: 'Lead time', align: 'right', render: (r) => `${r.lead_time_days} d` },
             ]}
@@ -193,6 +195,8 @@ export default function Masters() {
               { key: 'lead_time_days', label: 'Lead time (days)', type: 'number', defaultValue: 2 },
               { key: 'item_ids', label: 'Products supplied', type: 'multiselect', options: allItems,
                 hint: 'Orders to this vendor can only include these products. Leave empty to allow any.' },
+              { key: 'site_ids', label: 'Sites served', type: 'multiselect', options: siteOptions,
+                hint: 'The vendor is filled in on site GRNs at these sites, and cannot be used for others. Leave empty to allow any.' },
               { key: 'address', label: 'Address', type: 'textarea' }, { key: 'bank_details', label: 'Bank details', type: 'textarea' },
               { key: 'active', label: 'Active', type: 'checkbox' },
             ]} />

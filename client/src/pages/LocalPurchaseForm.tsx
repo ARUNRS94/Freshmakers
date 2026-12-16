@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useLookups, useSite, useUnsavedWarning } from '../lib/hooks';
-import { addDays, money, supplies, today } from '../lib/format';
+import { addDays, money, serves, supplies, today } from '../lib/format';
 import { Card, ErrorBox, PageHeader, useToast } from '../components/ui';
 import { Field, Input, Select } from '../components/Form';
 import { validLines, type Line } from '../components/LineItems';
@@ -27,8 +27,8 @@ export default function LocalPurchaseForm() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const vendors = [...(lk?.vendors ?? [])].sort((a, b) => Number(b.vendor_type === 'LOCAL_MARKET') - Number(a.vendor_type === 'LOCAL_MARKET'));
-  const vendorId = pickedVendor || String(vendors[0]?.id ?? '');
+  const vendors = (lk?.vendors ?? []).filter((v) => serves(v, siteId)).sort((a, b) => Number(b.vendor_type === 'LOCAL_MARKET') - Number(a.vendor_type === 'LOCAL_MARKET'));
+  const vendorId = vendors.some((v) => String(v.id) === pickedVendor) ? pickedVendor : String(vendors[0]?.id ?? '');
   const vendor = vendors.find((v) => String(v.id) === vendorId);
 
   useEffect(() => {

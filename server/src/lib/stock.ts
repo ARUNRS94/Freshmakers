@@ -84,6 +84,15 @@ export async function assertVendorSupplies(db: Db, vendorId: number, itemIds: nu
   if (wrong.length) throw bad(`${wrong[0].vendor} does not supply ${wrong.map((x) => x.name).join(', ')}. Choose another vendor, or add the product to this vendor in Vendor master.`);
 }
 
+/** Refuses a vendor who is not mapped to the site. A vendor with no sites listed is not restricted. */
+export async function assertVendorServes(db: Db, vendorId: number, siteId: number) {
+  const wrong = await one<{ vendor: string; site: string }>(
+    `SELECT v.name vendor, s.name site FROM vendors v, sites s WHERE v.id=$1 AND s.id=$2
+       AND EXISTS (SELECT 1 FROM vendor_sites WHERE vendor_id=$1) AND NOT EXISTS (SELECT 1 FROM vendor_sites WHERE vendor_id=$1 AND site_id=$2)`,
+    [vendorId, siteId], db);
+  if (wrong) throw bad(`${wrong.vendor} does not deliver to ${wrong.site}. Choose another vendor, or add the site to this vendor in Vendor master.`);
+}
+
 export async function clientRate(db: Db, clientId: number, itemId: number, onDate: string): Promise<number> {
   const r = await one<{ rate: number }>(
     `SELECT rate FROM client_item_rates WHERE client_id=$1 AND item_id=$2 AND effective_from<=$3

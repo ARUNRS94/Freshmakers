@@ -198,8 +198,8 @@ export const MASTERS: MasterDef[] = [
     },
   },
   {
-    key: 'vendors', label: 'Vendors', note: 'Products Supplied limits what can be ordered from the vendor', table: 'vendors', manage: '/masters/vendors',
-    module: 'vendors', needs: ['Items'],
+    key: 'vendors', label: 'Vendors', note: 'Products Supplied and Sites Served limit what can be ordered from the vendor, and for which sites', table: 'vendors', manage: '/masters/vendors',
+    module: 'vendors', needs: ['Items', 'Sites'],
     fields: [
       { column: 'code', label: 'Code', key: true, required: true, example: ['V900', 'V901'] },
       { column: 'name', label: 'Name', required: true, example: ['Sharma Traders', 'Sunrise Dairy'] },
@@ -214,6 +214,8 @@ export const MASTERS: MasterDef[] = [
       { column: 'lead_time_days', label: 'Lead Time Days', type: 'int', example: ['2', '1'] },
       { column: 'item_ids', label: 'Products Supplied', ref: ITEM, list: { table: 'vendor_items', own: 'vendor_id', other: 'item_id' },
         note: 'Replaces the vendor\'s current list. ANY clears it, so every product is allowed', example: ['COCOA', 'MILK-FC'] },
+      { column: 'site_ids', label: 'Sites Served', ref: SITE, list: { table: 'vendor_sites', own: 'vendor_id', other: 'site_id' },
+        note: 'Replaces the vendor\'s current list. ANY clears it, so every site is allowed', example: ['', 'ST900'] },
       { column: 'bank_details', label: 'Bank Details', example: ['HDFC 00112233 IFSC HDFC0000123', ''] },
       ACTIVE,
     ],

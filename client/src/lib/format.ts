@@ -24,6 +24,9 @@ export function milkTotals(indents: any[]): [string, number][] {
 /** Whether a vendor can be asked for an item; a vendor with no products listed is not restricted */
 export const supplies = (v: { item_ids: number[] }, itemId: number) => !v.item_ids.length || v.item_ids.includes(itemId);
 
+/** Whether a vendor delivers to a site; a vendor with no sites listed is not restricted */
+export const serves = (v: { site_ids?: number[] }, siteId: number | string | undefined) => !siteId || !v.site_ids?.length || v.site_ids.includes(Number(siteId));
+
 /** Compact money for KPI tiles: ₹1.2 Cr, ₹4.5 L, ₹12.3 K */
 export function moneyShort(v: unknown) {
   const n = Number(v ?? 0);

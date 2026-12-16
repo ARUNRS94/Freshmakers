@@ -31,12 +31,14 @@ async function itemGuard(_req: Request, body: any, id?: string) {
   if (body?.is_milk && body.uom !== undefined && !isLitre(body.uom)) throw bad('A milk product must use litres (LTR) as its unit');
 }
 
-/** Replaces the list of products a vendor supplies */
-async function saveVendorItems(c: PoolClient, vendorId: number, body: any) {
-  if (!Array.isArray(body.item_ids)) return;
-  const ids = [...new Set(body.item_ids.map(Number).filter(Boolean))];
-  await c.query('DELETE FROM vendor_items WHERE vendor_id=$1 AND NOT (item_id = ANY($2))', [vendorId, ids]);
-  await c.query('INSERT INTO vendor_items(vendor_id, item_id) SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING', [vendorId, ids]);
+/** Replaces the lists of products a vendor supplies and sites they deliver to */
+async function saveVendorLists(c: PoolClient, vendorId: number, body: any) {
+  for (const [key, table, col] of [['item_ids', 'vendor_items', 'item_id'], ['site_ids', 'vendor_sites', 'site_id']]) {
+    if (!Array.isArray(body[key])) continue;
+    const ids = [...new Set(body[key].map(Number).filter(Boolean))];
+    await c.query(`DELETE FROM ${table} WHERE vendor_id=$1 AND NOT (${col} = ANY($2))`, [vendorId, ids]);
+    await c.query(`INSERT INTO ${table}(vendor_id, ${col}) SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING`, [vendorId, ids]);
+  }
 }
 
 const r = Router();
@@ -112,10 +114,13 @@ r.use('/vendors', crudRouter({
   columns: ['code', 'name', 'vendor_type', 'gstin', 'contact_person', 'phone', 'email', 'address', 'payment_terms_days',
     'payment_terms_text', 'lead_time_days', 'bank_details', 'active'],
   required: ['code', 'name'], search: ['t.name', 't.code', 't.contact_person'], filters: { vendor_type: 't.vendor_type' },
-  select: `SELECT t.*, p.item_ids, p.item_names FROM vendors t LEFT JOIN LATERAL (
+  select: `SELECT t.*, p.item_ids, p.item_names, st.site_ids, st.site_names FROM vendors t LEFT JOIN LATERAL (
              SELECT COALESCE(array_agg(i.id ORDER BY i.name), '{}') item_ids, string_agg(i.name, ', ' ORDER BY i.name) item_names
-             FROM vendor_items vi JOIN items i ON i.id=vi.item_id WHERE vi.vendor_id=t.id) p ON TRUE`,
-  orderBy: 't.name', module: 'vendors', saved: saveVendorItems,
+             FROM vendor_items vi JOIN items i ON i.id=vi.item_id WHERE vi.vendor_id=t.id) p ON TRUE
+           LEFT JOIN LATERAL (
+             SELECT COALESCE(array_agg(s.id ORDER BY s.code), '{}') site_ids, string_agg(s.code || ' - ' || s.name, ', ' ORDER BY s.code) site_names
+             FROM vendor_sites vs JOIN sites s ON s.id=vs.site_id WHERE vs.vendor_id=t.id) st ON TRUE`,
+  orderBy: 't.name', module: 'vendors', saved: saveVendorLists,
 }));
 
 r.use('/vendor-rates', crudRouter({
@@ -345,7 +350,8 @@ r.get('/lookups', async (req, res) => {
     q(`SELECT i.id,i.code,i.name,i.category,i.category_id,COALESCE(ic.route,'WAREHOUSE') route,i.uom,i.min_order_qty,i.reorder_level,i.std_purchase_rate,i.std_sale_rate,i.mrp,i.gst_rate,i.is_milk
        FROM items i LEFT JOIN item_categories ic ON ic.id=i.category_id WHERE i.active ORDER BY i.category,i.name`),
     q(`SELECT v.id,v.code,v.name,v.vendor_type,v.payment_terms_days,v.lead_time_days,
-              ARRAY(SELECT vi.item_id FROM vendor_items vi WHERE vi.vendor_id=v.id) item_ids FROM vendors v WHERE v.active ORDER BY v.name`),
+              ARRAY(SELECT vi.item_id FROM vendor_items vi WHERE vi.vendor_id=v.id) item_ids,
+              ARRAY(SELECT vs.site_id FROM vendor_sites vs WHERE vs.vendor_id=v.id) site_ids FROM vendors v WHERE v.active ORDER BY v.name`),
     q('SELECT id,code,name FROM warehouses WHERE active ORDER BY name'),
     q('SELECT id,code,name,designation FROM employees WHERE active ORDER BY name'),
   ]);

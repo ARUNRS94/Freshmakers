@@ -28,7 +28,7 @@ export default function MilkForm() {
     if (!id) return;
     api(`/indents/${id}`).then((d) => {
       setSiteOverride(String(d.site_id));
-      setDay(d.required_date < today() ? addDays(today(), 1) : d.required_date);
+      setDay([today(), addDays(today(), 1)].includes(d.required_date) ? d.required_date : addDays(today(), 1)); // an old draft moves to tomorrow
       setNotes(d.notes ?? '');
       setRows(d.lines.map((l: any) => ({ id: l.item_id, q: String(l.qty_requested) })));
     }).catch((e) => setErr(e.message));
@@ -81,7 +81,6 @@ export default function MilkForm() {
           <div className="entry-head">
             <div className="site"><SiteSelect value={siteId} disabled={!!id} onChange={(v) => { setSiteOverride(v); chooseSite(v); }} /></div>
             <Seg label="Needed on" value={day} onChange={setDay} options={[{ value: today(), label: 'Today' }, { value: tomorrow, label: 'Tomorrow' }]} />
-            <Input type="date" min={today()} value={day} onChange={(e) => setDay(e.target.value)} aria-label="Needed on date" />
           </div>
           {same.length > 0 && (
             <div className="alert-box warn">Milk is already indented for this site on {fmtDate(day)}:{' '}

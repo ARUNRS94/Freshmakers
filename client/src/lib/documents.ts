@@ -56,6 +56,8 @@ export function dcPdf(d: any) {
 }
 
 export function siteGrnPdf(r: any) {
+  // site staff get the document without rates; the server leaves them out
+  const priced = r.lines.every((l: any) => l.rate !== undefined);
   const total = r.lines.reduce((a: number, l: any) => a + l.qty * l.rate, 0);
   return downloadPdf({
     title: 'SITE GOODS RECEIPT', number: r.receipt_no, date: fmtDate(r.receipt_date),
@@ -64,9 +66,9 @@ export function siteGrnPdf(r: any) {
       { label: 'Received at', lines: [r.site_name, r.site_address, r.site_city, r.client_name] },
     ],
     meta: [['Indent', r.indent_no], ['Vendor bill', r.bill_no], ['Received by', r.created_by_name]],
-    columns: [{ header: '#' }, { header: 'Item' }, { header: 'Qty', align: 'right' }, { header: 'Rate', align: 'right' }, { header: 'Amount', align: 'right' }],
-    rows: r.lines.map((l: any, i: number) => [i + 1, l.item_name, qtyText(l.qty, l.uom), amt(l.rate), amt(l.qty * l.rate)]),
-    totals: [['Total', amt(total)]],
+    columns: [{ header: '#' }, { header: 'Item' }, { header: 'Qty', align: 'right' }, ...(priced ? [{ header: 'Rate', align: 'right' as const }, { header: 'Amount', align: 'right' as const }] : [])],
+    rows: r.lines.map((l: any, i: number) => [i + 1, l.item_name, qtyText(l.qty, l.uom), ...(priced ? [amt(l.rate), amt(l.qty * l.rate)] : [])]),
+    totals: priced ? [['Total', amt(total)]] : undefined,
     notes: r.notes, signatures: ['Received by', 'Supervisor'], filename: `${r.receipt_no}.pdf`,
   });
 }

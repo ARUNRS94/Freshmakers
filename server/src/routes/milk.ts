@@ -2,9 +2,9 @@ import { Router } from 'express';
 import type { PoolClient } from 'pg';
 import { q, one, tx, Where, nextDocNo } from '../lib/db.js';
 import { need, assertSite, siteFilters } from '../lib/auth.js';
-import { bad, date, forbidden, lines, must, num, today } from '../lib/http.js';
+import { bad, date, forbidden, lines, must, num } from '../lib/http.js';
 import { audit, stockQty } from '../lib/stock.js';
-import { loadIndent, onlyVendorFor, submitIndent } from './operations.js';
+import { checkMilkDay, loadIndent, onlyVendorFor, submitIndent } from './operations.js';
 
 const r = Router();
 
@@ -35,17 +35,17 @@ r.get('/milk/indents', async (req, res) => {
 });
 
 /** Checks the date and products of a milk indent. The site does not choose a vendor: it is filled in when only one supplies
- *  everything asked for, and otherwise chosen on the site GRN when the milk arrives. */
-async function readBody(c: PoolClient, body: any) {
+ *  everything asked for to that site, and otherwise chosen on the site GRN when the milk arrives. */
+async function readBody(c: PoolClient, body: any, siteId: number) {
   const day = must(date(body.required_date), 'Required date');
-  if (day < today()) throw bad('Required date cannot be in the past');
+  checkMilkDay(day);
   const ls = lines<any>(body.lines).map((l) => ({ item_id: Number(l.item_id), qty: Math.round(Number(l.qty) * 1000) / 1000 }));
   if (ls.some((l) => !l.item_id || !(l.qty > 0))) throw bad('Each milk product needs a quantity greater than 0');
   const ids = ls.map((l) => l.item_id);
   if (new Set(ids).size !== ids.length) throw bad('A milk product appears twice');
   const milk = await q<{ id: number }>('SELECT id FROM items WHERE id = ANY($1) AND is_milk AND active', [ids], c);
   if (milk.length !== ids.length) throw bad('Only milk products can go on a milk indent');
-  return { vendorId: await onlyVendorFor(c, ids), day, ls };
+  return { vendorId: await onlyVendorFor(c, ids, siteId), day, ls };
 }
 
 async function saveLines(c: PoolClient, indentId: number, siteId: number, ls: { item_id: number; qty: number }[]) {
@@ -59,7 +59,7 @@ r.post('/milk/indents', need('indents'), async (req, res) => {
   const siteId = must(num(req.body.site_id), 'Site');
   assertSite(req.user, siteId);
   const out = await tx(async (c) => {
-    const { vendorId, day, ls } = await readBody(c, req.body);
+    const { vendorId, day, ls } = await readBody(c, req.body, siteId);
     const ind = (await one<any>(
       `INSERT INTO indents(indent_no,site_id,vendor_id,required_date,notes,created_by,route,kind) VALUES ($1,$2,$3,$4,$5,$6,'DIRECT','MILK') RETURNING *`,
       [await nextDocNo('MILK', c), siteId, vendorId, day, req.body.notes || null, req.user.id], c))!;
@@ -75,7 +75,7 @@ r.put('/milk/indents/:id', need('indents'), async (req, res) => {
     const ind = await loadIndent(Number(req.params.id), req.user, c);
     if (ind.kind !== 'MILK') throw bad('This is not a milk indent');
     if (ind.status !== 'DRAFT') throw bad('Only draft indents can be edited');
-    const { vendorId, day, ls } = await readBody(c, req.body);
+    const { vendorId, day, ls } = await readBody(c, req.body, ind.site_id);
     await c.query('UPDATE indents SET vendor_id=$2, required_date=$3, notes=$4 WHERE id=$1', [ind.id, vendorId, day, req.body.notes || null]);
     await saveLines(c, ind.id, ind.site_id, ls);
     if (req.body.submit) await submitIndent(c, ind, req.user);

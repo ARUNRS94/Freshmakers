@@ -3,7 +3,7 @@ import { siteLabel } from '../lib/format';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError, qs } from '../lib/api';
 import { useLookups } from '../lib/hooks';
-import { addDays, money, supplies, today } from '../lib/format';
+import { addDays, money, serves, supplies, today } from '../lib/format';
 import { Card, ErrorBox, PageHeader, useToast } from '../components/ui';
 import { Field, Input, Select, Warnings } from '../components/Form';
 import { LineItems, emptyLine, validLines, type Line } from '../components/LineItems';
@@ -64,7 +64,7 @@ export default function POForm() {
     }
   };
 
-  const vendors = lk?.vendors.filter((v) => v.vendor_type === 'REGULAR') ?? [];
+  const vendors = lk?.vendors.filter((v) => v.vendor_type === 'REGULAR' && (String(v.id) === vendorId || dest[0] !== 's' || serves(v, dest.slice(1)))) ?? [];
   const v = vendors.find((x) => String(x.id) === vendorId);
   return (
     <>

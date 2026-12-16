@@ -34,7 +34,9 @@ export interface Lookups {
     std_purchase_rate: number; std_sale_rate: number; mrp: number | null; gst_rate: number; is_milk: boolean }[];
   vendors: { id: number; code: string; name: string; vendor_type: string; payment_terms_days: number; lead_time_days: number;
     /** products this vendor supplies; empty means not restricted */
-    item_ids: number[] }[];
+    item_ids: number[];
+    /** sites this vendor delivers to; empty means not restricted */
+    site_ids: number[] }[];
   warehouses: { id: number; code: string; name: string }[];
   employees: { id: number; code: string; name: string; designation: string }[];
   goods_types: { code: string; name: string }[];

@@ -60,12 +60,14 @@ export default function MilkIndents() {
         </>} />
       <Tabs value={f.status} onChange={(status) => { setPicked(new Set()); set({ status }); }}
         tabs={[{ value: 'PENDING', label: 'Pending approval' }, { value: 'APPROVED', label: 'Approved' }, { value: 'ALL', label: 'All' }]} />
-      <SliceBar values={f} set={set} show={['region', 'client', 'site', 'vendor']} />
+      <SliceBar values={f} set={set} show={['region', 'client', 'site', 'vendor']} extra={!pending && (
+        <label className="row gap small">Past day <Input type="date" style={{ width: 160 }} max={addDays(today(), -1)} value={f.day < today() ? f.day : ''} onChange={(e) => set({ day: e.target.value || tomorrow })} /></label>
+      )} />
       {!pending && (
         <div className="entry-head">
           <span className="muted small">Needed on</span>
-          <Seg label="Needed on" value={f.day} onChange={(day) => set({ day })} options={[{ value: addDays(today(), -1), label: 'Yesterday' }, { value: today(), label: 'Today' }, { value: tomorrow, label: 'Tomorrow' }]} />
-          <Input type="date" value={f.day} onChange={(e) => e.target.value && set({ day: e.target.value })} aria-label="Needed on date" />
+          <Seg label="Needed on" value={f.day} onChange={(day) => set({ day })} options={[{ value: today(), label: 'Today' }, { value: tomorrow, label: 'Tomorrow' }]} />
+          {f.day < today() && <span className="small">Showing {fmtDate(f.day)}</span>}
         </div>
       )}
       <ErrorBox>{error}</ErrorBox>
