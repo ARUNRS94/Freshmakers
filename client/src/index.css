@@ -320,11 +320,10 @@ textarea.input { min-height: 70px; resize: vertical; }
 .litre-input { display: inline-flex; gap: .5rem; align-items: center; }
 .litre-box { display: inline-flex; gap: .3rem; align-items: center; }
 .litre-box .input { width: 76px; min-height: 40px; text-align: center; font-weight: 600; }
-.litre-stepper { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
-.litre-stepper .input { width: 136px; text-align: center; font-weight: 600; }
-.litre-stepper .input[aria-invalid='true'] { border-color: var(--red); }
-.litre-stepper .btn { padding-inline: .7rem; }
-.litre-stepper .field-hint { flex-basis: 100%; }
+.litre-text { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.litre-text .input { width: 136px; text-align: center; font-weight: 600; }
+.litre-text .input[aria-invalid='true'] { border-color: var(--red); }
+.litre-text .field-hint { flex-basis: 100%; }
 .quick-tile { display: flex; align-items: center; gap: .75rem; padding: .9rem 1rem; border-radius: var(--radius); background: var(--primary); color: var(--on-primary); font-weight: 600; box-shadow: var(--shadow); }
 .quick-tile:hover { background: var(--primary-600); }
 .entry-head { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }
@@ -499,12 +498,12 @@ textarea.input { min-height: 70px; resize: vertical; }
 }
 /* a chart still redrawing after a rotation must not push the page sideways (clip, unlike hidden, keeps the sticky bars working) */
 .main { overflow-x: clip; }
-/* on phones: name and remove on the first line, quantity and its buttons across the second */
+/* on phones: name and remove on the first line, quantity across the second */
 @media (max-width: 640px) {
   .milk-row .sheet-item { flex: 1 1 0; }
   .milk-row .icon-btn { order: 1; }
   .milk-row .chip { order: 2; }
-  .milk-row .litre-stepper { order: 3; flex: 1 1 100%; }
-  .milk-row .litre-stepper .input { flex: 1 1 90px; width: auto; min-width: 0; }
+  .milk-row .litre-text { order: 3; flex: 1 1 100%; }
+  .milk-row .litre-text .input { flex: 1 1 90px; width: auto; min-width: 0; }
 }
 .log-box { margin: .3rem 0 0; padding: .6rem .75rem; max-height: 260px; overflow: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }

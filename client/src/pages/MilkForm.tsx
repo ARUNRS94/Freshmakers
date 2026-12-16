@@ -6,7 +6,7 @@ import { addDays, fmtDate, litres, serves, supplies, today } from '../lib/format
 import { Card, ErrorBox, Icon, PageHeader, Spinner, useToast } from '../components/ui';
 import { Field, Input } from '../components/Form';
 import { Seg, SiteSelect } from '../components/QuickEntry';
-import { LitreStepper } from '../components/LitreStepper';
+import { LitreText } from '../components/LitreText';
 
 /** Daily milk order for one site: add each milk from the list, then its quantity */
 export default function MilkForm() {
@@ -122,7 +122,7 @@ export default function MilkForm() {
                         <div className="sheet-item"><strong>{p.name}</strong>
                           {s && <div className="sheet-info">In stock {litres(s.stock)} · uses {litres(s.avg_daily_use)} a day</div>}</div>
                         {!(Number(q) > 0) && s?.suggested_qty > 0 && <button type="button" className="chip chip-add" onClick={() => set(String(s.suggested_qty))}>Suggested {litres(s.suggested_qty)}</button>}
-                        <LitreStepper label={p.name} value={q} onChange={set} />
+                        <LitreText label={p.name} value={q} onChange={set} />
                         <button type="button" className="icon-btn danger" aria-label={`Remove ${p.name}`} onClick={() => setRows((r) => r.filter((x) => x.id !== p.id))}><Icon name="x" size={16} /></button>
                       </div>
                     );
