@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import type { PoolClient } from 'pg';
 import { q, one, pool, tx, Where, nextDocNo, setting, type Db } from '../lib/db.js';
-import { need, assertSite, canAccessSite, hasAccess, siteFilters, type Role, type AuthUser } from '../lib/auth.js';
-import { bad, forbidden, notFound, date, num, must, today, addDays, lines } from '../lib/http.js';
+import { need, assertSite, canAccessSite, canSeeIndent, indentKinds, hasAccess, siteFilters, type Role, type AuthUser } from '../lib/auth.js';
+import { bad, forbidden, notFound, date, num, must, today, addDays, arrivalTime, lines } from '../lib/http.js';
 import { postLedger, stockQty, avgCost, ensureStock, vendorRate, clientRate, refreshIndent, audit, customerTermsDays, assertVendorServes, assertVendorSupplies } from '../lib/stock.js';
 import { photoIds, savePhotos, sendPhoto } from '../lib/photos.js';
 
@@ -38,11 +38,13 @@ export async function loadIndent(id: number, user: AuthUser, c?: PoolClient) {
   const ind = await one<any>('SELECT * FROM indents WHERE id=$1' + (c ? ' FOR UPDATE' : ''), [id], c);
   if (!ind) throw notFound('Indent');
   if (!canAccessSite(user, ind.site_id)) throw forbidden('You are not assigned to this site');
+  if (!canSeeIndent(user, ind.kind)) throw forbidden();
   return ind;
 }
 
 r.get('/indents', async (req, res) => {
   const w = siteFilters(req, new Where());
+  w.add('i.kind = ANY(?)', indentKinds(req.user));
   const st = req.query.status as string | undefined;
   if (st === 'OPEN') w.add(`i.status IN ('DRAFT','PENDING','APPROVED','PARTIAL')`);
   else if (st === 'CLOSED') w.add(`i.status IN ('FULFILLED','CLOSED','REJECTED','CANCELLED')`);
@@ -89,7 +91,7 @@ r.get('/indents/:id', async (req, res) => {
     q(`SELECT id, po_no, po_date, status FROM purchase_orders WHERE indent_id=$1 ORDER BY id`, [ind.id]),
   ]);
   const ch = await chainFor(ind);
-  const receipts = await q(`SELECT r.id, r.receipt_no, r.receipt_date, v.name vendor_name, ARRAY(SELECT p.id FROM grn_photos p WHERE p.site_receipt_id=r.id ORDER BY p.id) photos FROM site_receipts r JOIN vendors v ON v.id=r.vendor_id
+  const receipts = await q(`SELECT r.id, r.receipt_no, r.receipt_date, r.receipt_time, v.name vendor_name, ARRAY(SELECT p.id FROM grn_photos p WHERE p.site_receipt_id=r.id ORDER BY p.id) photos FROM site_receipts r JOIN vendors v ON v.id=r.vendor_id
                              WHERE r.indent_id=$1 ORDER BY r.id`, [ind.id]);
   const open = ['APPROVED', 'PARTIAL'].includes(ind.status);
   const canApprove = ind.status === 'PENDING' && (req.user.role === 'ADMIN' || req.user.role === ind.current_stage);
@@ -164,6 +166,7 @@ r.post('/indents', need('indents'), async (req, res) => {
       const group = groups.get(route);
       if (!group) continue;
       const milk = route === 'MILK';
+      if (milk && !hasAccess(req.user, 'milk_indents', 'edit')) throw forbidden('You do not have access to raise milk indents');
       if (milk) checkMilkDay(reqDate);
       const no = await nextDocNo(milk ? 'MILK' : 'IND', c);
       const ind = await one<any>(
@@ -183,7 +186,7 @@ r.post('/indents', need('indents'), async (req, res) => {
   res.status(201).json({ id: created[0].id, indents: created });
 });
 
-r.put('/indents/:id', async (req, res) => {
+r.put('/indents/:id', need('indents'), async (req, res) => {
   await tx(async (c) => {
     const ind = await loadIndent(Number(req.params.id), req.user, c);
     if (ind.status !== 'DRAFT') throw bad('Only draft indents can be edited');
@@ -217,6 +220,7 @@ r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
   const vendorId = must(num(req.body.vendor_id), 'Vendor');
   const day = date(req.body.receipt_date) ?? today();
   if (day > today()) throw bad('Receipt date cannot be in the future');
+  const at = arrivalTime(req.body.receipt_time, day);
   const ls = lines<any>(req.body.lines);
   const out = await tx(async (c) => {
     const ind = await loadIndent(Number(req.params.id), req.user, c);
@@ -231,8 +235,8 @@ r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
     }
     const no = await nextDocNo('SGRN', c);
     const sr = await one<{ id: number }>(
-      `INSERT INTO site_receipts(receipt_no,receipt_date,indent_id,site_id,vendor_id,bill_no,notes,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [no, day, ind.id, ind.site_id, vendorId, req.body.bill_no || null, req.body.notes || null, req.user.id], c);
+      `INSERT INTO site_receipts(receipt_no,receipt_date,indent_id,site_id,vendor_id,bill_no,notes,created_by,receipt_time) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [no, day, ind.id, ind.site_id, vendorId, req.body.bill_no || null, req.body.notes || null, req.user.id, at], c);
     const billLines: { item_id: number; qty: number; rate: number; amount: number }[] = [];
     let tax = 0;
     for (const l of ls) {
@@ -271,11 +275,12 @@ r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
 r.get('/site-receipts/:id', async (req, res) => {
   const sr = await one<any>(
     `SELECT r.*, s.name site_name, s.address site_address, s.city site_city, c.name client_name, v.name vendor_name, v.gstin vendor_gstin,
-            v.address vendor_address, i.indent_no, u.name created_by_name
+            v.address vendor_address, i.indent_no, i.kind indent_kind, u.name created_by_name
      FROM site_receipts r JOIN sites s ON s.id=r.site_id JOIN clients c ON c.id=s.client_id JOIN vendors v ON v.id=r.vendor_id
      JOIN indents i ON i.id=r.indent_id LEFT JOIN users u ON u.id=r.created_by WHERE r.id=$1`, [req.params.id]);
   if (!sr) throw notFound('Site GRN');
   assertSite(req.user, sr.site_id);
+  if (!canSeeIndent(req.user, sr.indent_kind)) throw forbidden();
   const ls = await q(`SELECT l.*, i.code item_code, i.name item_name, i.uom FROM site_receipt_lines l JOIN items i ON i.id=l.item_id
                       WHERE l.receipt_id=$1 ORDER BY l.id`, [sr.id]);
   // site staff receive goods without seeing what they cost
@@ -284,9 +289,10 @@ r.get('/site-receipts/:id', async (req, res) => {
 });
 
 r.get('/site-receipts/:id/photos/:photoId', async (req, res) => {
-  const sr = await one<any>('SELECT id, site_id FROM site_receipts WHERE id=$1', [req.params.id]);
+  const sr = await one<any>('SELECT r.id, r.site_id, i.kind indent_kind FROM site_receipts r JOIN indents i ON i.id=r.indent_id WHERE r.id=$1', [req.params.id]);
   if (!sr) throw notFound('Site GRN');
   assertSite(req.user, sr.site_id);
+  if (!canSeeIndent(req.user, sr.indent_kind)) throw forbidden();
   await sendPhoto(res, 'site_receipt_id', sr.id, req.params.photoId);
 });
 
@@ -495,6 +501,7 @@ for (const action of ['cancel', 'close'] as const) {
 r.post('/purchase-orders/:id/grn', need('grn'), async (req, res) => {
   const ls = lines<any>(req.body.lines);
   const grnDate = date(req.body.grn_date) ?? today();
+  const at = arrivalTime(req.body.grn_time, grnDate);
   const out = await tx(async (c) => {
     const po = await one<any>('SELECT * FROM purchase_orders WHERE id=$1 FOR UPDATE', [req.params.id], c);
     if (!po) throw notFound('Purchase order');
@@ -502,8 +509,8 @@ r.post('/purchase-orders/:id/grn', need('grn'), async (req, res) => {
     if (po.site_id) assertSite(req.user, po.site_id);
     else if (req.user.siteIds !== null) throw forbidden('Only warehouse or supply chain staff can receive into the warehouse');
     const no = await nextDocNo('GRN', c);
-    const g = await one<any>('INSERT INTO grns(grn_no,po_id,grn_date,vendor_invoice_no,notes,created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
-      [no, po.id, grnDate, req.body.vendor_invoice_no ?? null, req.body.notes ?? null, req.user.id], c);
+    const g = await one<any>('INSERT INTO grns(grn_no,po_id,grn_date,vendor_invoice_no,notes,created_by,grn_time) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+      [no, po.id, grnDate, req.body.vendor_invoice_no ?? null, req.body.notes ?? null, req.user.id, at], c);
     const billLines: any[] = [];
     let tax = 0;
     for (const l of ls) {
@@ -743,6 +750,7 @@ r.post('/dispatches/:id/receive', need('dispatch_receive'), async (req, res) => 
     if (d.status === 'PENDING_APPROVAL') throw bad('This DC is waiting for the SCM Manager to approve it');
     if (d.status !== 'IN_TRANSIT') throw bad('This DC has already been received or cancelled');
     const recvDate = date(req.body.received_date) ?? today();
+    const at = arrivalTime(req.body.received_time, recvDate);
     const given = new Map<number, number>((req.body.lines ?? []).map((l: any) => [Number(l.id), Number(l.qty_received)]));
     const ls = await q<any>('SELECT * FROM dispatch_lines WHERE dispatch_id=$1', [d.id], c);
     const invLines: any[] = [];
@@ -760,7 +768,7 @@ r.post('/dispatches/:id/receive', need('dispatch_receive'), async (req, res) => 
         invLines.push({ item_id: l.item_id, qty: recv, rate: l.sale_rate, amount: amt });
       }
     }
-    await c.query(`UPDATE dispatches SET status='RECEIVED', received_date=$2, received_by=$3 WHERE id=$1`, [d.id, recvDate, req.user.id]);
+    await c.query(`UPDATE dispatches SET status='RECEIVED', received_date=$2, received_by=$3, received_time=$4 WHERE id=$1`, [d.id, recvDate, req.user.id, at]);
     await savePhotos(c, 'dispatch_id', d.id, req.body.photos, req.user.id);
     let invoiceId: number | null = null;
     const amount = invLines.reduce((s, x) => s + x.amount, 0);

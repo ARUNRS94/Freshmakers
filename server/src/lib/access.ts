@@ -22,7 +22,9 @@ export const MODULES = [
   { key: 'dashboard', label: 'Dashboard', group: 'Overview', view: STAFF },
   { key: 'consumption', label: 'Daily consumption', group: 'Site operations', view: SITE_ENTRY, edit: SITE_ENTRY },
   { key: 'stock', label: 'Stock (sites and warehouses)', group: 'Site operations', view: [...SITE_ENTRY, 'CBO', 'SCM', WH] },
-  { key: 'indents', label: 'Indents (view and raise)', group: 'Site operations', view: [...SITE_ENTRY, 'CBO', 'SCM', WH], edit: RAISERS },
+  { key: 'indents', label: 'Indents other than milk (view and raise)', group: 'Site operations', view: [...SITE_ENTRY, 'CBO', 'SCM', WH], edit: RAISERS },
+  { key: 'milk_indents', label: 'Milk indents (view and raise)', group: 'Milk', view: [...SITE_ENTRY, 'CBO', 'SCM', WH], edit: RAISERS },
+  { key: 'milk_reports', label: 'Milk reports', group: 'Milk', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM', 'FINANCE'] },
   { key: 'planner', label: 'Tomorrow’s requirement', group: 'Site operations', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM'] },
   { key: 'local_purchases', label: 'Local purchases', group: 'Site operations', view: [...RAISERS, 'CBO'], edit: RAISERS },
   { key: 'stock_counts', label: 'Stock count', group: 'Site operations', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'SCM', WH], edit: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'SCM', WH] },
@@ -30,7 +32,7 @@ export const MODULES = [
   { key: 'transfer_approve', label: 'Approve transfers', group: 'Site operations', edit: ['SCM'] },
   { key: 'dispatches', label: 'Delivery challans (create)', group: 'Supply chain', view: [...SITE_ENTRY, 'CBO', 'SCM', WH], edit: ['SCM', WH] },
   { key: 'dc_approve', label: 'Approve delivery challans', group: 'Supply chain', edit: ['SCM'] },
-  { key: 'dispatch_receive', label: 'Site GRN (receive DCs and direct supply)', group: 'Supply chain', edit: ['BARISTA', 'MANAGER', 'SUPERVISOR', 'SCM'] },
+  { key: 'dispatch_receive', label: 'Site GRN (receive milk, DCs and direct supply)', group: 'Supply chain', edit: ['BARISTA', 'MANAGER', 'SUPERVISOR', 'SCM'] },
   { key: 'purchase_orders', label: 'Purchase orders', group: 'Supply chain', view: ['SCM', 'CBO', 'FINANCE', 'VENDOR', 'OPS_HEAD', WH], edit: ['SCM'] },
   { key: 'po_ack', label: 'Acknowledge purchase orders', group: 'Supply chain', edit: ['VENDOR', 'SCM'] },
   { key: 'grn', label: 'GRN against purchase orders', group: 'Supply chain', edit: ['SCM', 'MANAGER', 'SUPERVISOR', WH] },
@@ -42,7 +44,7 @@ export const MODULES = [
   { key: 'my_attendance', label: 'My attendance (check in / out)', group: 'People', edit: SITE_ENTRY },
   { key: 'employees', label: 'Employees', group: 'People', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO'], edit: ['OPS_HEAD', 'SUPERVISOR'] },
   { key: 'deployments', label: 'Deployments', group: 'People', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO'], edit: ['OPS_HEAD', 'SUPERVISOR', 'MANAGER'] },
-  { key: 'reports', label: 'Reports', group: 'Insights', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM', 'FINANCE'] },
+  { key: 'reports', label: 'Reports other than milk', group: 'Insights', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM', 'FINANCE'] },
   { key: 'regions', label: 'Region master', group: 'Masters', view: CUSTOMER_SIDE, edit: [] },
   { key: 'customers', label: 'Customer master', group: 'Masters', view: CUSTOMER_SIDE, edit: ['FINANCE'] },
   { key: 'sites', label: 'Site master', group: 'Masters', view: CUSTOMER_SIDE, edit: ['OPS_HEAD'] },
@@ -65,8 +67,10 @@ interface Gate {
   path: string;
   module: ModuleKey;
   level?: Level;
-  /** edit access to this module also opens the path */
-  orEdit?: ModuleKey;
+  /** view access to this module also opens the path; the route then limits what is returned */
+  orView?: ModuleKey;
+  /** edit access to any of these modules also opens the path */
+  orEdit?: ModuleKey[];
 }
 
 /** What each GET path needs; checked in order, so more specific paths come first. */
@@ -74,10 +78,10 @@ export const VIEW_GATES: Gate[] = [
   { path: '/dashboard', module: 'dashboard' },
   { path: '/consumption', module: 'consumption' },
   { path: '/stock', module: 'stock' },
-  { path: '/indents', module: 'indents' },
-  { path: '/milk', module: 'indents' },
+  { path: '/indents', module: 'indents', orView: 'milk_indents' },
+  { path: '/milk', module: 'milk_indents' },
   // the indent form shows stock and suggested quantities from the planner
-  { path: '/planner', module: 'planner', orEdit: 'indents' },
+  { path: '/planner', module: 'planner', orEdit: ['indents', 'milk_indents'] },
   { path: '/local-purchases', module: 'local_purchases' },
   { path: '/stock-counts', module: 'stock_counts' },
   { path: '/transfers', module: 'transfers' },
@@ -85,7 +89,7 @@ export const VIEW_GATES: Gate[] = [
   { path: '/purchase-orders', module: 'purchase_orders' },
   { path: '/purchase-orders-helper', module: 'purchase_orders', level: 'edit' },
   { path: '/grns', module: 'purchase_orders' },
-  { path: '/site-receipts', module: 'indents' },
+  { path: '/site-receipts', module: 'indents', orView: 'milk_indents' },
   { path: '/finance/vendor-bills', module: 'payables' },
   { path: '/finance/vendor-payments', module: 'payables' },
   { path: '/finance/client-invoices', module: 'receivables' },
@@ -96,7 +100,7 @@ export const VIEW_GATES: Gate[] = [
   { path: '/employees', module: 'employees' },
   { path: '/deployment-gaps', module: 'employees' },
   { path: '/deployments', module: 'deployments' },
-  { path: '/reports', module: 'reports' },
+  { path: '/reports', module: 'reports', orView: 'milk_reports' },
   { path: '/regions', module: 'regions' },
   { path: '/clients', module: 'customers' },
   { path: '/sites', module: 'sites' },

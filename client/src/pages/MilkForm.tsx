@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, qs } from '../lib/api';
 import { useApi, useLookups, useSite, useUnsavedWarning } from '../lib/hooks';
-import { addDays, fmtDate, litres, supplies, today } from '../lib/format';
+import { addDays, fmtDate, litres, serves, supplies, today } from '../lib/format';
 import { Card, ErrorBox, Icon, PageHeader, Spinner, useToast } from '../components/ui';
 import { Field, Input } from '../components/Form';
 import { Seg, SiteSelect } from '../components/QuickEntry';
@@ -48,10 +48,14 @@ export default function MilkForm() {
   const allMilk = (lk?.items ?? []).filter((i) => i.is_milk).sort((a, b) => a.name.localeCompare(b.name));
   const siteVendors = (lk?.vendors ?? []).filter((v) => v.site_ids.includes(Number(siteId)));
   const milk = allMilk.filter((i) => !siteVendors.length || siteVendors.some((v) => supplies(v, i.id)));
-  const vendorNames = siteVendors.filter((v) => allMilk.some((i) => supplies(v, i.id))).map((v) => v.name).join(', ');
   const dropped = allMilk.filter((i) => rows.some((r) => r.id === i.id) && !milk.includes(i));
   const picked = rows.flatMap((r) => { const p = milk.find((m) => m.id === r.id); return p ? [{ p, q: r.q }] : []; });
   const left = milk.filter((m) => !rows.some((r) => r.id === m.id));
+  // who the order goes to: the one vendor for everything picked (the server fills in the same one), else whoever it could be
+  const able = (lk?.vendors ?? []).filter((v) => picked.length > 0 && serves(v, siteId) && picked.every((r) => v.item_ids.includes(r.p.id)));
+  const ableHere = able.filter((v) => v.site_ids.includes(Number(siteId)));
+  const sole = ableHere.length ? ableHere : able;
+  const vendorText = (sole.length === 1 ? sole : siteVendors.filter((v) => milk.some((i) => supplies(v, i.id)))).map((v) => v.name).join(' or ');
   const total = picked.reduce((a, r) => a + Number(r.q || 0), 0);
   useUnsavedWarning(picked.length > 0 && !busy);
 
@@ -68,7 +72,7 @@ export default function MilkForm() {
       const body = { site_id: Number(siteId), required_date: day, notes, submit, lines: picked.map((r) => ({ item_id: r.p.id, qty: Number(r.q) })) };
       const r = id ? (await api(`/milk/indents/${id}`, { method: 'PUT', body }), { id }) : await api<{ id: number }>('/milk/indents', { body });
       toast(submit ? 'Milk indent sent to the Ops Head' : 'Draft saved');
-      nav(`/indents/${r.id}`);
+      nav(`/milk/${r.id}`);
     } catch (e: any) {
       fail(e.message);
       setBusy(false);
@@ -86,9 +90,12 @@ export default function MilkForm() {
             <div className="site"><SiteSelect value={siteId} disabled={!!id} onChange={(v) => { setSiteOverride(v); chooseSite(v); }} /></div>
             <Seg label="Needed on" value={day} onChange={setDay} options={[{ value: today(), label: 'Today' }, { value: tomorrow, label: 'Tomorrow' }]} />
           </div>
+          {siteId && milk.length > 0 && (
+            <div className="alert-box info">{vendorText ? <>Vendor for this indent: <strong>{vendorText}</strong></> : 'No vendor is mapped to this site, so the vendor is chosen when the milk arrives.'}</div>
+          )}
           {same.length > 0 && (
             <div className="alert-box warn">Milk is already indented for this site on {fmtDate(day)}:{' '}
-              {same.map((x, i) => <span key={x.id}>{i > 0 && ', '}<Link to={`/indents/${x.id}`}>{x.indent_no}</Link> ({litres(x.total_qty)})</span>)}. A new one is added on top of it.</div>
+              {same.map((x, i) => <span key={x.id}>{i > 0 && ', '}<Link to={`/milk/${x.id}`}>{x.indent_no}</Link> ({litres(x.total_qty)})</span>)}. A new one is added on top of it.</div>
           )}
           {dropped.length > 0 && <div className="alert-box warn">{siteVendors.map((v) => v.name).join(', ')} does not supply {dropped.map((i) => i.name).join(', ')}, so it is left out of this indent.</div>}
           {!allMilk.length ? (
@@ -98,7 +105,7 @@ export default function MilkForm() {
           ) : (
             <>
               {left.length > 0 && (
-                <Field label={picked.length ? 'Add another milk' : 'Milk product'} hint={vendorNames && `Supplied to this site by ${vendorNames}`}>
+                <Field label={picked.length ? 'Add another milk' : 'Milk product'}>
                   <select className="input" value="" onChange={(e) => e.target.value && setRows((r) => [...r, { id: Number(e.target.value), q: '' }])}>
                     <option value="">Select milk to add…</option>
                     {left.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}

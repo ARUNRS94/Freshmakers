@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useApi, useLookups, useUnsavedWarning } from '../lib/hooks';
-import { addDays, litres, qty as plainQty, serves, supplies, today } from '../lib/format';
+import { addDays, litres, nowTime, qty as plainQty, serves, supplies, today } from '../lib/format';
 import { Card, ErrorBox, PageHeader, Spinner, useToast } from '../components/ui';
 import { Field, Input, Select } from '../components/Form';
 import { Seg } from '../components/QuickEntry';
@@ -18,6 +18,7 @@ export default function SiteGrnForm() {
   const { data: d, error } = useApi<any>(`/indents/${id}`);
   const [vendorId, setVendorId] = useState('');
   const [day, setDay] = useState(today());
+  const [time, setTime] = useState(nowTime());
   const [billNo, setBillNo] = useState('');
   const [vals, setVals] = useState<Record<number, { q: string; r: string }>>({});
   const [photos, setPhotos] = useState<string[]>([]);
@@ -25,6 +26,7 @@ export default function SiteGrnForm() {
   const [busy, setBusy] = useState(false);
 
   const milk = d?.kind === 'MILK';
+  const page = `/${milk ? 'milk' : 'indents'}/${id}`;
   const qty = (v: unknown, uom?: string) => (milk ? litres(v) : plainQty(v, uom));
   // only vendors who deliver to this site and supply something on this indent, plus the one it was ordered from
   const vendors = (lk?.vendors ?? []).filter((v) => v.id === d?.vendor_id || (serves(v, d?.site_id) && (d?.lines ?? []).some((l: any) => supplies(v, l.item_id)))).sort((a, b) => Number(a.vendor_type !== 'REGULAR') - Number(b.vendor_type !== 'REGULAR'));
@@ -52,14 +54,15 @@ export default function SiteGrnForm() {
 
   const save = async () => {
     setErr('');
+    if (!time) return setErr('Enter the time the goods arrived');
     if (!vendor) return setErr('Choose the vendor who delivered');
     if (!entered) return setErr('Enter the quantity received for at least one item');
     setBusy(true);
     try {
-      const r = await api<{ receipt_no: string }>(`/indents/${id}/receive`, { body: { vendor_id: Number(vendor), receipt_date: day, bill_no: billNo, photos,
+      const r = await api<{ receipt_no: string }>(`/indents/${id}/receive`, { body: { vendor_id: Number(vendor), receipt_date: day, receipt_time: time, bill_no: billNo, photos,
         lines: shown.filter((l: any) => Number(vals[l.id]?.q) > 0).map((l: any) => ({ indent_line_id: l.id, qty: Number(vals[l.id].q), ...(needsRate(l) ? { rate: Number(vals[l.id].r || 0) } : {}) })) } });
       toast(`${r.receipt_no} saved. Stock added to the site.`);
-      nav(`/indents/${id}`);
+      nav(page);
     } catch (e: any) {
       setErr(e.message);
       toast(e.message, 'err');
@@ -70,7 +73,7 @@ export default function SiteGrnForm() {
 
   return (
     <>
-      <PageHeader back={`/indents/${id}`} title="Site GRN" subtitle={`${d.indent_no} · ${d.site_name} · delivered direct by the vendor`} />
+      <PageHeader back={page} title="Site GRN" subtitle={`${d.indent_no} · ${d.site_name} · delivered direct by the vendor`} />
       <Card>
         <div className="stack" style={{ gap: '.75rem' }}>
           <ErrorBox>{err}</ErrorBox>
@@ -81,7 +84,10 @@ export default function SiteGrnForm() {
             <Seg label="Day" value={day} onChange={setDay} options={[{ value: addDays(today(), -1), label: 'Yesterday' }, { value: today(), label: 'Today' }]} />
             <Input type="date" max={today()} value={day} onChange={(e) => setDay(e.target.value)} aria-label="Receipt date" />
           </div>
-          <Field label="Vendor bill / delivery note no."><Input value={billNo} onChange={(e) => setBillNo(e.target.value)} /></Field>
+          <div className="form-grid">
+            <Field label="GRN time" required hint="When the goods arrived"><Input type="time" value={time} onChange={(e) => setTime(e.target.value)} /></Field>
+            <Field label="Vendor bill / delivery note no."><Input value={billNo} onChange={(e) => setBillNo(e.target.value)} /></Field>
+          </div>
           <PhotoInput value={photos} onChange={setPhotos} />
           {askRate && <div className="alert-box info small">{chosen?.name} has no agreed rate for {shown.filter(needsRate).map((l) => l.item_name).join(', ')}, so enter the rate on the bill. Adding it in Vendor rates fills it in next time.</div>}
           <div className="dt-scroll">

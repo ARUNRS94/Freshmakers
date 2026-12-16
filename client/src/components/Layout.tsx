@@ -17,7 +17,7 @@ const MASTER_MODULES = ['regions', 'customers', 'sites', 'warehouses', 'items', 
 export const QUICK: NavItem[] = [
   { to: '/consumption', label: 'Daily consumption', icon: 'cup', module: 'consumption', level: 'edit' },
   { to: '/indents/new', label: 'New indent', icon: 'clipboard', module: 'indents', level: 'edit' },
-  { to: '/milk/new', label: 'Milk indent', icon: 'drop', module: 'indents', level: 'edit' },
+  { to: '/milk/new', label: 'Milk indent', icon: 'drop', module: 'milk_indents', level: 'edit' },
   { to: '/local-purchases/new', label: 'Local purchase', icon: 'store', module: 'local_purchases', level: 'edit' },
 ];
 
@@ -36,8 +36,8 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { to: '/transfers', label: 'Transfers', icon: 'swap', module: 'transfers' },
   ] },
   { group: 'Milk', items: [
-    { to: '/milk', label: 'Milk indents', icon: 'drop', module: 'indents' },
-    { to: '/milk/reports', label: 'Milk reports', icon: 'chart', module: 'reports' },
+    { to: '/milk', label: 'Milk indents', icon: 'drop', module: 'milk_indents' },
+    { to: '/milk/reports', label: 'Milk reports', icon: 'chart', module: 'milk_reports' },
   ] },
   { group: 'Supply chain', items: [
     { to: '/dispatches', label: 'Delivery challans (DC)', icon: 'truck', module: 'dispatches' },
@@ -126,7 +126,12 @@ export function Layout() {
   if (!user) return null;
   const visible = (i: NavItem) => (i.any ? i.any.some((m) => allowed(m)) : !i.module || allowed(i.module, i.level)) && (!i.needsEmployee || !!user.employee_id);
   const flat = [...QUICK, ...NAV.flatMap((g) => g.items)];
-  const bottom = (BOTTOM[user.role] ?? ['/', ...QUICK.map((q) => q.to)]).map((p) => flat.find((i) => i.to === p)!).filter(Boolean).filter(visible);
+  // a role with few pages (such as milk only) gets those in place of its usual tabs
+  const usual = BOTTOM[user.role] ?? ['/', ...QUICK.map((q) => q.to)];
+  const tabs = [...new Set([...usual, '/milk', '/milk/new', '/milk/reports', '/alerts'])].map((p) => flat.find((i) => i.to === p)!).filter(Boolean).filter(visible);
+  const bottom = tabs.slice(0, 4);
+  // a single milk indent belongs to the Milk indents page; Milk reports has its own entry
+  const inMilk = loc.pathname.startsWith('/milk/') && loc.pathname !== '/milk/reports';
   const alertCount = alerts.data?.filter((a) => a.severity === 'high').length ?? 0;
 
   return (
@@ -148,7 +153,7 @@ export function Layout() {
               <div key={g.group} className="nav-group">
                 <div className="nav-group-label">{g.group}</div>
                 {items.map((i) => (
-                  <NavLink key={i.to} to={i.to} end={['/', '/masters', '/milk'].includes(i.to)} className="nav-link">
+                  <NavLink key={i.to} to={i.to} end={['/', '/masters', '/milk'].includes(i.to)} className={({ isActive }) => `nav-link ${isActive || (i.to === '/milk' && inMilk) ? 'active' : ''}`}>
                     <Icon name={i.icon} /> <span>{i.label}</span>
                     {i.to === '/alerts' && alertCount > 0 && <span className="pill pill-red">{alertCount}</span>}
                   </NavLink>
@@ -197,9 +202,9 @@ export function Layout() {
         </main>
         <nav className="bottom-nav only-mobile" aria-label="Quick navigation">
           {bottom.map((i) => (
-            <NavLink key={i.to} to={i.to} end={i.to === '/'}>
+            <NavLink key={i.to} to={i.to} end={['/', '/milk'].includes(i.to)}>
               <Icon name={i.icon} size={20} />
-              <span>{i.label.replace('Daily consumption', 'Consumption').replace('Local purchase', 'Purchase').replace('Tomorrow’s requirement', 'Planner').replace('Purchase orders', 'POs').replace('Vendor ', '').replace('Customer ', '')}</span>
+              <span>{(i.to === '/milk/new' ? 'New milk' : i.label).replace('Daily consumption', 'Consumption').replace('Local purchase', 'Purchase').replace('Tomorrow’s requirement', 'Planner').replace('Purchase orders', 'POs').replace('Vendor ', '').replace('Customer ', '')}</span>
             </NavLink>
           ))}
           <button onClick={() => setOpen(true)}><Icon name="menu" size={20} /><span>More</span></button>

@@ -167,6 +167,50 @@ test('adding a user also adds the linked employee, and that is the only way to a
   assert.equal((await people()).length, before.length + 2);
 });
 
+test('milk access is separate from other indents and reports, and a GRN records its time', async () => {
+  const lk = (await call('/lookups')).data;
+  const milk = lk.items.find((i: any) => i.is_milk), other = lk.items.find((i: any) => !i.is_milk);
+  const site = lk.sites[0];
+  const role = (await call('/roles', { body: { name: 'Milk Pilot', scope: 'SITES' } })).data.code;
+  const put = (access: object) => call(`/roles/${role}/access`, { method: 'PUT', body: { access } });
+  await put({ milk_indents: { view: true, edit: true }, milk_reports: { view: true }, dispatch_receive: { edit: true } });
+  const pilot = await makeUser(role, { site_ids: [site.id] });
+  const as = (path: string, body?: object) => call(path, { token: pilot, body });
+
+  const made = await as('/milk/indents', { site_id: site.id, required_date: day(1), lines: [{ item_id: milk.id, qty: 3 }] });
+  assert.equal(made.status, 201, JSON.stringify(made.data));
+  const general = (await call('/indents', { body: { site_id: site.id, required_date: day(1), lines: [{ item_id: other.id, qty_requested: 1 }] } })).data.id;
+  assert.equal((await as(`/indents/${made.data.id}`)).status, 200);
+  assert.equal((await as(`/indents/${general}`)).status, 403);
+  assert.ok((await as('/indents')).data.every((i: any) => i.kind === 'MILK'));
+  assert.equal((await as('/indents', { site_id: site.id, required_date: day(1), lines: [{ item_id: other.id, qty_requested: 1 }] })).status, 403);
+  assert.ok((await as('/reports')).data.every((r: any) => r.group === 'milk'));
+  assert.equal((await as('/reports/consumption')).status, 403);
+  assert.ok((await as('/alerts')).data.every((a: any) => a.link?.startsWith('/milk')));
+
+  // every milk report runs for every grouping, and tomorrow's order is in the report once the dates reach it
+  for (const d of (await call('/reports')).data) for (const g of d.dims) assert.equal((await call(`/reports/${d.key}?group_by=${g}`)).status, 200, `${d.key} by ${g}`);
+  const ordered = async (to: string) => (await as(`/reports/milk_indents?group_by=d&from=${day(1)}&to=${to}`)).data.rows;
+  assert.equal((await ordered(day(1))).length, 1);
+
+  assert.equal((await call('/milk/approve', { body: { ids: [made.data.id] } })).status, 200);
+  const line = (await call(`/indents/${made.data.id}`)).data.lines[0].id;
+  const vendor = lk.vendors.find((v: any) => v.item_ids.includes(milk.id) && (!v.site_ids.length || v.site_ids.includes(site.id)));
+  const receive = (extra: object) => as(`/indents/${made.data.id}/receive`, { vendor_id: vendor.id, lines: [{ indent_line_id: line, qty: 1 }], ...extra });
+  assert.equal((await receive({ receipt_time: '25:00' })).status, 400);
+  assert.equal((await receive({ receipt_date: day(-1), receipt_time: '05:40' })).status, 201);
+  assert.equal((await receive({})).status, 201);
+  const [first, second] = (await as(`/indents/${made.data.id}`)).data.site_receipts;
+  assert.equal(first.receipt_time, '05:40:00');
+  assert.match(second.receipt_time, /^\d\d:\d\d:00$/, 'left out, it is the time now');
+
+  await put({ milk_indents: { view: false }, milk_reports: { view: false }, indents: { view: true }, reports: { view: true } });
+  assert.equal((await as('/milk/indents')).status, 403);
+  assert.equal((await as(`/indents/${made.data.id}`)).status, 403);
+  assert.equal((await as(`/site-receipts/${first.id}`)).status, 403);
+  assert.ok((await as('/reports')).data.every((r: any) => r.group !== 'milk'));
+});
+
 test('every import template works with its own examples, and an export imports back unchanged', async () => {
   const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const csv = (f: any, rows: any[]) => [f.columns.map((c: any) => cell(c.label)), ...rows.map((x) => f.columns.map((c: any) => cell(x[c.key])))].map((x) => x.join(',')).join('\n');

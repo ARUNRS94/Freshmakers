@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useApi } from '../lib/hooks';
-import { fmtDate, money, qty, today } from '../lib/format';
+import { fmtDate, fmtDateAt, money, nowTime, qty, today } from '../lib/format';
 import { Badge, Card, ErrorBox, PageHeader, Spinner, Stat, useToast } from '../components/ui';
 import { Field, Input, Modal } from '../components/Form';
 import { DataTable } from '../components/DataTable';
@@ -20,6 +20,7 @@ export default function PODetail() {
   const [recv, setRecv] = useState<Record<number, { q: string; r: string; b: string; e: string }>>({});
   const [inv, setInv] = useState('');
   const [grnDate, setGrnDate] = useState(today());
+  const [grnTime, setGrnTime] = useState(nowTime());
   const [photos, setPhotos] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -48,10 +49,11 @@ export default function PODetail() {
   const openGrn = () => {
     setRecv(Object.fromEntries(d.lines.map((l: any) => [l.id, { q: String(Math.max(0, l.qty_ordered - l.qty_received)), r: '', b: '', e: '' }])));
     setPhotos([]);
+    setGrnTime(nowTime());
     setGrnOpen(true);
   };
   const postGrn = async () => {
-    const ok = await run(() => api(`/purchase-orders/${id}/grn`, { body: { vendor_invoice_no: inv, grn_date: grnDate, photos,
+    const ok = await run(() => api(`/purchase-orders/${id}/grn`, { body: { vendor_invoice_no: inv, grn_date: grnDate, grn_time: grnTime, photos,
       lines: Object.entries(recv).map(([pl, v]) => ({ po_line_id: Number(pl), qty_received: Number(v.q || 0), qty_rejected: Number(v.r || 0), batch_no: v.b, expiry_date: v.e || undefined })) } }), 'Goods received, stock and vendor bill updated');
     if (ok) setGrnOpen(false);
   };
@@ -90,7 +92,7 @@ export default function PODetail() {
       <Card title="Goods receipts" pad={false}>
         <DataTable search={false} rows={d.grns} empty="No goods received yet" columns={[
           { key: 'grn_no', label: 'GRN', primary: true },
-          { key: 'grn_date', label: 'Date', render: (g) => fmtDate(g.grn_date) },
+          { key: 'grn_date', label: 'Date', render: (g) => fmtDateAt(g.grn_date, g.grn_time) },
           { key: 'vendor_invoice_no', label: 'Vendor invoice' },
           { key: 'lines', label: 'Items', render: (g) => (g.lines ?? []).map((l: any) => `${l.item_name}: ${l.qty_received}${l.qty_rejected ? ` (+${l.qty_rejected} rejected)` : ''}`).join(', ') },
           { key: 'created_by_name', label: 'By' },
@@ -105,6 +107,7 @@ export default function PODetail() {
         <div className="form-grid">
           <Field label="Vendor invoice no."><Input value={inv} onChange={(e) => setInv(e.target.value)} /></Field>
           <Field label="Received on"><Input type="date" max={today()} value={grnDate} onChange={(e) => setGrnDate(e.target.value)} /></Field>
+          <Field label="GRN time"><Input type="time" value={grnTime} onChange={(e) => setGrnTime(e.target.value)} /></Field>
         </div>
         <PhotoInput value={photos} onChange={setPhotos} />
         <div className="dt-scroll">

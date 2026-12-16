@@ -62,7 +62,7 @@ async function saveLines(c: PoolClient, indentId: number, siteId: number, ls: { 
       [indentId, l.item_id, l.qty, await stockQty(c, { site_id: siteId }, l.item_id)]);
 }
 
-r.post('/milk/indents', need('indents'), async (req, res) => {
+r.post('/milk/indents', need('milk_indents'), async (req, res) => {
   const siteId = must(num(req.body.site_id), 'Site');
   assertSite(req.user, siteId);
   const out = await tx(async (c) => {
@@ -77,7 +77,7 @@ r.post('/milk/indents', need('indents'), async (req, res) => {
   res.status(201).json(out);
 });
 
-r.put('/milk/indents/:id', need('indents'), async (req, res) => {
+r.put('/milk/indents/:id', need('milk_indents'), async (req, res) => {
   await tx(async (c) => {
     const ind = await loadIndent(Number(req.params.id), req.user, c);
     if (ind.kind !== 'MILK') throw bad('This is not a milk indent');
@@ -91,7 +91,7 @@ r.put('/milk/indents/:id', need('indents'), async (req, res) => {
 });
 
 /** Ops Head approves several milk indents in one go; all or none */
-r.post('/milk/approve', async (req, res) => {
+r.post('/milk/approve', need('milk_indents', 'view'), async (req, res) => {
   const ids = [...new Set(lines<any>(req.body.ids, 'indents').map(Number))].sort((a, b) => a - b);
   await tx(async (c) => {
     for (const id of ids) {

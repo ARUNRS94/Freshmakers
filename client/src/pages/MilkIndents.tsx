@@ -13,6 +13,9 @@ import { useAuth } from '../lib/auth';
 
 const APPROVED = ['APPROVED', 'PARTIAL', 'FULFILLED', 'CLOSED'];
 
+/** The vendor on the indent or who delivered, else whoever is mapped to the site */
+const vendorOf = (r: any): string => r.vendor_name ?? (r.site_vendors ?? []).map((v: any) => v.name).join(' or ');
+
 export default function MilkIndents() {
   const nav = useNavigate();
   const toast = useToast();
@@ -21,8 +24,12 @@ export default function MilkIndents() {
   const tomorrow = addDays(today(), 1);
   const [f, set] = useQueryState({ status: approver ? 'PENDING' : 'ALL', day: tomorrow });
   const pending = f.status === 'PENDING'; // everything waiting, whatever its date
+  // the dashboard links here for a period; choosing a day goes back to one day
+  const span = f.from && f.to ? { from: f.from, to: f.to } : null;
+  const days = span ? `${fmtDate(span.from)} to ${fmtDate(span.to)}` : fmtDate(f.day);
+  const setDay = (day: string) => set({ day, from: undefined, to: undefined });
   const { data, loading, error, reload } = useApi<any[]>(`/milk/indents${qs({ region_id: f.region_id, client_id: f.client_id, site_id: f.site_id, vendor_id: f.vendor_id,
-    status: f.status === 'ALL' ? undefined : f.status, ...(pending ? {} : { from: f.day, to: f.day }) })}`);
+    status: f.status === 'ALL' ? undefined : f.status, ...(pending ? {} : span ?? { from: f.day, to: f.day }) })}`);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const rows = data ?? [];
@@ -56,28 +63,28 @@ export default function MilkIndents() {
       <PageHeader title="Milk indents" subtitle="Daily milk orders from sites, approved by the Ops Head, then delivered by the vendor straight to the site"
         actions={<>
           {!pending && <button className="btn btn-ghost" disabled={!ready.length} title={ready.length ? undefined : 'No approved milk indents for this day'} onClick={() => pdf(ready)}><Icon name="download" size={16} /> Approved list PDF</button>}
-          {allowed('indents', 'edit') && <button className="btn" onClick={() => nav('/milk/new')}><Icon name="plus" size={16} /> New milk indent</button>}
+          {allowed('milk_indents', 'edit') && <button className="btn" onClick={() => nav('/milk/new')}><Icon name="plus" size={16} /> New milk indent</button>}
         </>} />
       <Tabs value={f.status} onChange={(status) => { setPicked(new Set()); set({ status }); }}
         tabs={[{ value: 'PENDING', label: 'Pending approval' }, { value: 'APPROVED', label: 'Approved' }, { value: 'ALL', label: 'All' }]} />
       <SliceBar values={f} set={set} show={['region', 'client', 'site', 'vendor']} extra={!pending && (
-        <label className="row gap small">Past day <Input type="date" style={{ width: 160 }} max={addDays(today(), -1)} value={f.day < today() ? f.day : ''} onChange={(e) => set({ day: e.target.value || tomorrow })} /></label>
+        <label className="row gap small">Past day <Input type="date" style={{ width: 160 }} max={addDays(today(), -1)} value={!span && f.day < today() ? f.day : ''} onChange={(e) => setDay(e.target.value || tomorrow)} /></label>
       )} />
       {!pending && (
         <div className="entry-head">
           <span className="muted small">Needed on</span>
-          <Seg label="Needed on" value={f.day} onChange={(day) => set({ day })} options={[{ value: today(), label: 'Today' }, { value: tomorrow, label: 'Tomorrow' }]} />
-          {f.day < today() && <span className="small">Showing {fmtDate(f.day)}</span>}
+          <Seg label="Needed on" value={span ? '' : f.day} onChange={setDay} options={[{ value: today(), label: 'Today' }, { value: tomorrow, label: 'Tomorrow' }]} />
+          {(span || f.day < today()) && <span className="small">Showing {days}</span>}
         </div>
       )}
       <ErrorBox>{error}</ErrorBox>
       {counted.length > 0 && (
-        <Card title={`Total ${pending ? 'waiting' : `for ${fmtDate(f.day)}`}: ${litres(counted.reduce((a, r) => a + Number(r.total_qty ?? 0), 0))}`}>
+        <Card title={`Total ${pending ? 'waiting' : `for ${days}`}: ${litres(counted.reduce((a, r) => a + Number(r.total_qty ?? 0), 0))}`}>
           <div className="stats">{milkTotals(counted).map(([name, v]) => <div key={name} className="stat"><span className="muted">{name}</span><strong>{litres(v)}</strong></div>)}</div>
         </Card>
       )}
       <Card pad={false}>
-        <DataTable loading={loading} rows={data} exportName="milk-indents" onRowClick={(r) => nav(`/indents/${r.id}`)} empty={pending ? 'No milk indents are waiting for approval' : `No milk indents for ${fmtDate(f.day)}`}
+        <DataTable loading={loading} rows={data} exportName="milk-indents" onRowClick={(r) => nav(`/milk/${r.id}`)} empty={pending ? 'No milk indents are waiting for approval' : `No milk indents for ${days}`}
           toolbar={approver && pending && rows.length > 0 && (
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPicked(chosen.length === rows.length ? new Set() : new Set(rows.map((r) => r.id)))}>{chosen.length === rows.length ? 'Clear selection' : 'Select all'}</button>
           )}
@@ -86,7 +93,7 @@ export default function MilkIndents() {
               <label className="check" onClick={(e: React.MouseEvent) => e.stopPropagation()}><input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Select ${r.indent_no}`} /></label>) }] : []),
             { key: 'indent_no', label: 'Indent', primary: true },
             { key: 'site_name', label: 'Site', render: (r) => <span>{r.site_code} - {r.site_name}<br /><span className="muted small">{r.client_name}</span></span> },
-            { key: 'vendor_name', label: 'Vendor', render: (r) => r.vendor_name ?? <span className="muted">On delivery</span> },
+            { key: 'vendor_name', label: 'Vendor', value: vendorOf, render: (r) => vendorOf(r) || <span className="muted">On delivery</span> },
             { key: 'lines', label: 'Milk', value: (r) => (r.lines ?? []).map((l: any) => `${l.item_name} ${litres(l.qty)}`).join('; '),
               render: (r) => <span>{(r.lines ?? []).map((l: any) => <span key={l.item_id} style={{ display: 'block' }}>{l.item_name} <strong>{litres(l.qty)}</strong></span>)}</span> },
             { key: 'total_qty', label: 'Total', align: 'right', render: (r) => litres(r.total_qty) },

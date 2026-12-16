@@ -1,43 +1,45 @@
-import { lazy } from 'react';
+import { lazy, type ComponentType } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './lib/auth';
 import { Layout } from './components/Layout';
 import { Spinner } from './components/ui';
 import Login from './pages/Login';
 import ChangePasswordPage from './pages/ChangePassword';
-const Dashboard = lazy(() => import('./pages/Dashboard'));
-const Alerts = lazy(() => import('./pages/Alerts'));
-const Stock = lazy(() => import('./pages/Stock'));
-const Consumption = lazy(() => import('./pages/Consumption'));
-const Indents = lazy(() => import('./pages/Indents'));
-const IndentForm = lazy(() => import('./pages/IndentForm'));
-const IndentDetail = lazy(() => import('./pages/IndentDetail'));
-const MilkIndents = lazy(() => import('./pages/MilkIndents'));
-const MilkForm = lazy(() => import('./pages/MilkForm'));
-const Planner = lazy(() => import('./pages/Planner'));
-const PurchaseOrders = lazy(() => import('./pages/PurchaseOrders'));
-const POForm = lazy(() => import('./pages/POForm'));
-const PODetail = lazy(() => import('./pages/PODetail'));
-const Dispatches = lazy(() => import('./pages/Dispatches'));
-const DispatchForm = lazy(() => import('./pages/DispatchForm'));
-const DispatchDetail = lazy(() => import('./pages/DispatchDetail'));
-const LocalPurchases = lazy(() => import('./pages/LocalPurchases'));
-const LocalPurchaseForm = lazy(() => import('./pages/LocalPurchaseForm'));
-const StockCounts = lazy(() => import('./pages/StockCounts'));
-const Transfers = lazy(() => import('./pages/Transfers'));
-const Payables = lazy(() => import('./pages/Payables'));
-const Receivables = lazy(() => import('./pages/Receivables'));
-const Attendance = lazy(() => import('./pages/Attendance'));
-const Employees = lazy(() => import('./pages/Employees'));
-const Reports = lazy(() => import('./pages/Reports'));
-const Masters = lazy(() => import('./pages/Masters'));
-const MastersHub = lazy(() => import('./pages/MastersHub'));
-const Users = lazy(() => import('./pages/Users'));
-const Hierarchy = lazy(() => import('./pages/Hierarchy'));
-const MyAttendance = lazy(() => import('./pages/MyAttendance'));
-const SiteGrnForm = lazy(() => import('./pages/SiteGrnForm'));
-const AuditLog = lazy(() => import('./pages/AuditLog'));
-const Problems = lazy(() => import('./pages/Problems'));
+/** After an update, the file of a page not opened yet is gone and the app reloads itself (see watchErrors); keep the spinner up until it does */
+const page = <T extends ComponentType<any>>(load: () => Promise<{ default: T }>) => lazy(() => load().then((m) => m ?? new Promise<never>(() => {})));
+const Dashboard = page(() => import('./pages/Dashboard'));
+const Alerts = page(() => import('./pages/Alerts'));
+const Stock = page(() => import('./pages/Stock'));
+const Consumption = page(() => import('./pages/Consumption'));
+const Indents = page(() => import('./pages/Indents'));
+const IndentForm = page(() => import('./pages/IndentForm'));
+const IndentDetail = page(() => import('./pages/IndentDetail'));
+const MilkIndents = page(() => import('./pages/MilkIndents'));
+const MilkForm = page(() => import('./pages/MilkForm'));
+const Planner = page(() => import('./pages/Planner'));
+const PurchaseOrders = page(() => import('./pages/PurchaseOrders'));
+const POForm = page(() => import('./pages/POForm'));
+const PODetail = page(() => import('./pages/PODetail'));
+const Dispatches = page(() => import('./pages/Dispatches'));
+const DispatchForm = page(() => import('./pages/DispatchForm'));
+const DispatchDetail = page(() => import('./pages/DispatchDetail'));
+const LocalPurchases = page(() => import('./pages/LocalPurchases'));
+const LocalPurchaseForm = page(() => import('./pages/LocalPurchaseForm'));
+const StockCounts = page(() => import('./pages/StockCounts'));
+const Transfers = page(() => import('./pages/Transfers'));
+const Payables = page(() => import('./pages/Payables'));
+const Receivables = page(() => import('./pages/Receivables'));
+const Attendance = page(() => import('./pages/Attendance'));
+const Employees = page(() => import('./pages/Employees'));
+const Reports = page(() => import('./pages/Reports'));
+const Masters = page(() => import('./pages/Masters'));
+const MastersHub = page(() => import('./pages/MastersHub'));
+const Users = page(() => import('./pages/Users'));
+const Hierarchy = page(() => import('./pages/Hierarchy'));
+const MyAttendance = page(() => import('./pages/MyAttendance'));
+const SiteGrnForm = page(() => import('./pages/SiteGrnForm'));
+const AuditLog = page(() => import('./pages/AuditLog'));
+const Problems = page(() => import('./pages/Problems'));
 
 export default function App() {
   const { user, ready, offline, retry, allowed } = useAuth();
@@ -53,7 +55,7 @@ export default function App() {
   );
   if (!user) return <Login />;
   if (user.must_change_password) return <ChangePasswordPage />;
-  const home = user.role === 'VENDOR' ? <Navigate to="/purchase-orders" replace /> : allowed('dashboard') ? <Dashboard /> : <Navigate to="/alerts" replace />;
+  const home = user.role === 'VENDOR' ? <Navigate to="/purchase-orders" replace /> : allowed('dashboard') ? <Dashboard /> : <Navigate to={allowed('milk_indents') ? '/milk' : '/alerts'} replace />;
   return (
     <Routes>
       <Route element={<Layout />}>
@@ -69,6 +71,8 @@ export default function App() {
         <Route path="milk" element={<MilkIndents />} />
         <Route path="milk/new" element={<MilkForm />} />
         <Route path="milk/:id/edit" element={<MilkForm />} />
+        <Route path="milk/:id" element={<IndentDetail />} />
+        <Route path="milk/:id/receive" element={<SiteGrnForm />} />
         <Route path="milk/reports" element={<Reports key="milk" milk />} />
         <Route path="planner" element={<Planner />} />
         <Route path="purchase-orders" element={<PurchaseOrders />} />

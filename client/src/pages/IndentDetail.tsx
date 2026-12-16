@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useApi } from '../lib/hooks';
-import { fmtDate, fmtDateTime, litres, qty as plainQty, ROLE_LABEL } from '../lib/format';
+import { fmtDate, fmtDateAt, fmtDateTime, litres, qty as plainQty, ROLE_LABEL } from '../lib/format';
 import { Badge, Card, ErrorBox, PageHeader, Spinner, Stat, useToast } from '../components/ui';
 import { Modal } from '../components/Form';
 import { useAuth } from '../lib/auth';
@@ -13,6 +13,7 @@ import { PhotoButton } from '../components/GrnPhotos';
 export default function IndentDetail() {
   const { id } = useParams();
   const nav = useNavigate();
+  const { pathname } = useLocation();
   const toast = useToast();
   const { user, isRole } = useAuth();
   const { data: d, loading, error, reload } = useApi<any>(`/indents/${id}`);
@@ -24,6 +25,8 @@ export default function IndentDetail() {
 
   if (loading && !d) return <Spinner />;
   if (!d) return <ErrorBox>{error}</ErrorBox>;
+  // a milk indent opens under Milk indents, whichever link led here
+  if (d.kind === 'MILK' && pathname.startsWith('/indents/')) return <Navigate to={`/milk/${id}`} replace />;
 
   const act = async (action: string, body: any = {}) => {
     setBusy(true);
@@ -58,7 +61,7 @@ export default function IndentDetail() {
           {d.status === 'DRAFT' && <Link className="btn btn-ghost" to={`/${milk ? 'milk' : 'indents'}/${id}/edit`}>Edit</Link>}
           {d.status === 'DRAFT' && <button className="btn" disabled={busy} onClick={() => act('submit')}>Submit</button>}
           {milk && ['APPROVED', 'PARTIAL', 'FULFILLED', 'CLOSED'].includes(d.status) && <button className="btn btn-ghost" onClick={milkPdf}>PDF</button>}
-          {d.permissions.canReceive && <button className="btn" onClick={() => nav(`/indents/${id}/receive`)}>Record site GRN</button>}
+          {d.permissions.canReceive && <button className="btn" onClick={() => nav(`/${milk ? 'milk' : 'indents'}/${id}/receive`)}>Record site GRN</button>}
           {d.permissions.canFulfil && <>
             <button className="btn" onClick={() => nav(`/dispatches/new?indent_id=${id}`)}>Create DC</button>
             <button className="btn btn-ghost" onClick={() => nav(`/local-purchases/new?indent_id=${id}&site_id=${d.site_id}`)}>Local purchase</button>
@@ -74,7 +77,7 @@ export default function IndentDetail() {
         <div className="stats">
           <Stat label="Required by">{fmtDate(d.required_date)}</Stat>
           <Stat label="Raised">{fmtDate(d.indent_date)} · {d.created_by_name}</Stat>
-          {milk ? <Stat label="Vendor">{d.vendor_name ?? ([...new Set((d.site_receipts ?? []).map((r: any) => r.vendor_name))].join(', ') || 'Chosen on delivery')}</Stat> : <Stat label="Priority"><Badge>{d.priority}</Badge></Stat>}
+          {milk ? <Stat label="Vendor">{d.vendor_name ?? ([...new Set((d.site_receipts ?? []).map((r: any) => r.vendor_name))].join(', ') || (d.site_vendors ?? []).map((v: any) => v.name).join(' or ') || 'Chosen on delivery')}</Stat> : <Stat label="Priority"><Badge>{d.priority}</Badge></Stat>}
           <Stat label="Awaiting">{d.current_stage ? ROLE_LABEL[d.current_stage] : isOpen ? (milk ? 'Delivery (site GRN)' : 'Supply Chain (fulfilment)') : '—'}</Stat>
         </div>
         <div className="chain" style={{ marginTop: '1rem' }}>
@@ -166,12 +169,12 @@ export default function IndentDetail() {
         <Card title="Site GRNs (direct from vendor)" pad={false}>
           <div className="dt-scroll">
             <table className="table">
-              <thead><tr><th>GRN</th><th>Date</th><th>Vendor</th><th /></tr></thead>
+              <thead><tr><th>GRN</th><th>Received</th><th>Vendor</th><th /></tr></thead>
               <tbody>
                 {d.site_receipts.map((r: any) => (
                   <tr key={r.id}>
                     <td className="td-primary" data-label="GRN">{r.receipt_no}</td>
-                    <td data-label="Date">{fmtDate(r.receipt_date)}</td>
+                    <td data-label="Received">{fmtDateAt(r.receipt_date, r.receipt_time)}</td>
                     <td data-label="Vendor">{r.vendor_name}</td>
                     <td><PhotoButton base={`/site-receipts/${r.id}`} ids={r.photos} /> <button className="btn btn-ghost btn-sm" onClick={() => api(`/site-receipts/${r.id}`).then(siteGrnPdf)}>PDF</button></td>
                   </tr>

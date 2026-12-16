@@ -13,6 +13,8 @@ interface Props {
   extra?: React.ReactNode;
   /** offer only milk in the item list */
   milkOnly?: boolean;
+  /** days past today that periods run to, for things dated ahead such as milk needed tomorrow */
+  ahead?: number;
 }
 
 const PRESETS = [
@@ -21,18 +23,18 @@ const PRESETS = [
   { label: '90D', days: 90 },
 ];
 
-export function defaultRange(days = 30) {
-  const to = today();
-  return { from: addDays(to, -(days - 1)), to };
+export function defaultRange(days = 30, ahead = 0) {
+  return { from: addDays(today(), -(days - 1)), to: addDays(today(), ahead) };
 }
 
-export function SliceBar({ values: v, set, show, extra, milkOnly }: Props) {
+export function SliceBar({ values: v, set, show, extra, milkOnly, ahead = 0 }: Props) {
   const lk = useLookups();
   const [open, setOpen] = useState(false);
   const has = (s: Slicer) => show.includes(s);
   const clients = (lk?.clients ?? []).filter((c) => !v.region_id || lk?.sites.some((s) => s.client_id === c.id && String(s.region_id) === v.region_id));
   const sites = (lk?.sites ?? []).filter((s) => (!v.region_id || String(s.region_id) === v.region_id) && (!v.client_id || String(s.client_id) === v.client_id));
   const active = ['region_id', 'client_id', 'site_id', 'category', 'item_id', 'vendor_id', 'warehouse_id'].filter((k) => v[k]).length;
+  const end = addDays(today(), ahead);
   const monthStart = isoDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
 
   return (
@@ -90,10 +92,10 @@ export function SliceBar({ values: v, set, show, extra, milkOnly }: Props) {
             <input type="date" className="input" value={v.to ?? ''} min={v.from} aria-label="To date" onChange={(e) => set({ to: e.target.value })} />
             <div className="seg">
               {PRESETS.map((p) => (
-                <button key={p.label} type="button" onClick={() => set(defaultRange(p.days))}
-                  className={v.from === defaultRange(p.days).from && v.to === today() ? 'active' : ''}>{p.label}</button>
+                <button key={p.label} type="button" onClick={() => set(defaultRange(p.days, ahead))}
+                  className={v.from === defaultRange(p.days, ahead).from && v.to === end ? 'active' : ''}>{p.label}</button>
               ))}
-              <button type="button" onClick={() => set({ from: monthStart, to: today() })} className={v.from === monthStart && v.to === today() ? 'active' : ''}>MTD</button>
+              <button type="button" onClick={() => set({ from: monthStart, to: end })} className={v.from === monthStart && v.to === end ? 'active' : ''}>MTD</button>
             </div>
           </div>
         )}

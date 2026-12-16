@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useApi } from '../lib/hooks';
-import { fmtDate, money, qty } from '../lib/format';
+import { fmtDate, fmtDateAt, money, nowTime, qty } from '../lib/format';
 import { Badge, Card, ErrorBox, PageHeader, Spinner, Stat, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { dcPdf } from '../lib/documents';
@@ -15,6 +15,7 @@ export default function DispatchDetail() {
   const toast = useToast();
   const { data: d, loading, error, reload } = useApi<any>(`/dispatches/${id}`);
   const [recv, setRecv] = useState<Record<number, string>>({});
+  const [time, setTime] = useState(nowTime());
   const [photos, setPhotos] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -64,7 +65,7 @@ export default function DispatchDetail() {
           <Stat label="Raised by">{d.created_by_name ?? '—'}</Stat>
           {d.approved_by_name && <Stat label={d.status === 'CANCELLED' ? 'Rejected by' : 'Approved by'}>{d.approved_by_name}</Stat>}
           {d.reject_reason && <Stat label="Reason">{d.reject_reason}</Stat>}
-          {d.received_date && <Stat label="Received">{fmtDate(d.received_date)} · {d.received_by_name}</Stat>}
+          {d.received_date && <Stat label="Received">{fmtDateAt(d.received_date, d.received_time)} · {d.received_by_name}</Stat>}
           {d.photos?.length > 0 && <Stat label="Photos"><PhotoButton base={`/dispatches/${id}`} ids={d.photos} /></Stat>}
         </div>
       </Card>
@@ -92,11 +93,11 @@ export default function DispatchDetail() {
             </tbody>
           </table>
         </div>
-        {canReceive && <div className="card-body" style={{ borderTop: '1px solid var(--border)' }}><PhotoInput value={photos} onChange={setPhotos} /></div>}
+        {canReceive && <div className="card-body" style={{ borderTop: '1px solid var(--border)' }}><label className="field" style={{ maxWidth: 200, marginBottom: '.75rem' }}><span className="field-label">GRN time</span><input className="input" type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label><PhotoInput value={photos} onChange={setPhotos} /></div>}
         {canReceive && (
           <div className="card-body row gap" style={{ justifyContent: 'flex-end', borderTop: '1px solid var(--border)' }}>
             <span className="muted small grow">Stock will be added to the site and the customer invoice raised for received quantities.</span>
-            <button className="btn" disabled={busy} onClick={() => run(`/dispatches/${id}/receive`, { photos, lines: Object.entries(recv).map(([lid, q]) => ({ id: Number(lid), qty_received: Number(q || 0) })) }, 'Receipt confirmed')}>
+            <button className="btn" disabled={busy} onClick={() => run(`/dispatches/${id}/receive`, { photos, received_time: time, lines: Object.entries(recv).map(([lid, q]) => ({ id: Number(lid), qty_received: Number(q || 0) })) }, 'Receipt confirmed')}>
               Confirm receipt
             </button>
           </div>

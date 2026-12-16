@@ -1,7 +1,7 @@
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { qs } from '../lib/api';
 import { useApi, useQueryState } from '../lib/hooks';
-import { litres, money, moneyShort, num } from '../lib/format';
+import { addDays, litres, money, moneyShort, num, today } from '../lib/format';
 import { Card, ErrorBox, PageHeader } from '../components/ui';
 import { SliceBar, defaultRange, type Slicer } from '../components/Filters';
 import { DataTable, type Column } from '../components/DataTable';
@@ -13,12 +13,27 @@ const dimKey = (g: string) => (g === 'd' ? 'date' : g);
 
 const LITRES = /^litres/;
 
+/** What fills each report, shown when it has nothing yet */
+const EMPTY: Record<string, string> = {
+  consumption: 'No consumption entered for these dates. This report fills in from Daily consumption.',
+  milk_consumption: 'No milk consumption entered for these dates. This report fills in from Daily consumption.',
+  milk_purchases: 'No milk received in these dates. This report fills in from site GRNs.',
+  milk_stock: 'No milk stock movement in these dates. This report fills in from site GRNs and Daily consumption.',
+  milk_payables: 'No milk bills in these dates. Each site GRN makes one.',
+  milk_payments: 'No milk payments in these dates. This report fills in from Vendor payables.',
+  supply: 'No delivery challans in these dates.',
+};
+
 /** All reports, or only the milk ones on the Milk reports page */
 export default function Reports({ milk }: { milk?: boolean }) {
-  const [f, set] = useQueryState({ key: milk ? 'milk_consumption' : 'consumption', ...defaultRange(30) });
-  const { data: all } = useApi<any[]>('/reports');
+  const [query, set] = useQueryState({ key: milk ? 'milk_indents' : 'indents' });
+  const { data: all, loading: listing, error: listError } = useApi<any[]>('/reports');
   const defs = milk ? all?.filter((d) => d.group === 'milk') : all;
-  const def = defs?.find((d) => d.key === f.key);
+  const def = defs?.find((d) => d.key === query.key) ?? defs?.[0];
+  // milk is ordered for tomorrow and this report goes by the day it is needed, so it has to look a day ahead
+  const aheadOf = (key?: string) => (key === 'milk_indents' ? 1 : 0);
+  const ahead = aheadOf(def?.key);
+  const f: Record<string, string> = { ...defaultRange(30, ahead), ...query, key: def?.key ?? query.key };
   const groupBy = f.group_by ?? def?.default_group ?? def?.dims.find((d: string) => d !== 'd' && d !== 'month') ?? 'region';
   const { data, loading, error } = useApi<any>(def ? `/reports/${f.key}${qs({ ...f, key: undefined, group_by: groupBy })}` : null);
 
@@ -52,7 +67,7 @@ export default function Reports({ milk }: { milk?: boolean }) {
         <div className="form-grid">
           <label className="field">
             <span className="field-label">Report</span>
-            <select className="input" value={f.key} onChange={(e) => set({ key: e.target.value, group_by: undefined, measure: undefined, ...(milk ? { region_id: undefined, client_id: undefined, site_id: undefined, vendor_id: undefined } : {}) })}>
+            <select className="input" value={f.key} onChange={(e) => set({ key: e.target.value, group_by: undefined, measure: undefined, ...([today(), addDays(today(), 1)].includes(query.to) ? { to: addDays(today(), aheadOf(e.target.value)) } : {}), ...(milk ? { region_id: undefined, client_id: undefined, site_id: undefined, vendor_id: undefined } : {}) })}>
               {defs?.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}
             </select>
           </label>
@@ -74,8 +89,8 @@ export default function Reports({ milk }: { milk?: boolean }) {
           </div>
         </div>
       </Card>
-      <SliceBar values={f} set={set} show={slicers} milkOnly={isMilk} />
-      <ErrorBox>{error}</ErrorBox>
+      <SliceBar values={f} set={set} show={slicers} milkOnly={isMilk} ahead={ahead} />
+      <ErrorBox>{error || listError}</ErrorBox>
       {chartRows.length > 1 && chartMeasure && (
         <Card title={`${label(chartMeasure)} by ${dims.map((g) => DIM_LABEL[g]).join(' · ')}${(data?.rows.length ?? 0) > 25 ? ' (top 25 rows)' : ''}`}
           actions={<select className="input" style={{ width: 'auto' }} value={chartMeasure} onChange={(e) => set({ measure: e.target.value })} aria-label="Chart measure">
@@ -105,7 +120,7 @@ export default function Reports({ milk }: { milk?: boolean }) {
         </Card>
       )}
       <Card pad={false} title={data?.label}>
-        <DataTable loading={loading} rows={data?.rows} columns={cols} exportName={`report-${f.key}`} rowKey={(_, i) => i} pageSize={100} />
+        <DataTable loading={loading || listing} rows={data?.rows} empty={EMPTY[f.key] ?? 'Nothing recorded for these dates and filters'} columns={cols} exportName={`report-${f.key}`} rowKey={(_, i) => i} pageSize={100} />
       </Card>
     </>
   );

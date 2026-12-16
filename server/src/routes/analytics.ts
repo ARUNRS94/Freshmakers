@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import { q, one, Where } from '../lib/db.js';
-import { hasAccess, siteFilters } from '../lib/auth.js';
-import { bad, date, num, today, addDays } from '../lib/http.js';
+import { canSeeIndent, hasAccess, indentKinds, siteFilters } from '../lib/auth.js';
+import { bad, date, forbidden, num, today, addDays } from '../lib/http.js';
 
 const r = Router();
 
@@ -37,11 +37,11 @@ r.get('/dashboard', async (req, res) => {
 
   // ---- indents
   const wi = mk();
-  const ip1 = wi.p(from), ip2 = wi.p(to);
+  const ip1 = wi.p(from), ip2 = wi.p(to), ik = wi.p(indentKinds(req.user));
   const indentStatus = await q(
-    `SELECT i.status, COUNT(*)::int n FROM indents i JOIN sites s ON s.id=i.site_id
-     WHERE (i.indent_date BETWEEN ${ip1} AND ${ip2} OR i.status IN ('PENDING','APPROVED','PARTIAL')) ${wi.and}
-     GROUP BY i.status`, wi.params);
+    `SELECT i.kind, i.status, COUNT(*)::int n FROM indents i JOIN sites s ON s.id=i.site_id
+     WHERE (i.indent_date BETWEEN ${ip1} AND ${ip2} OR i.status IN ('PENDING','APPROVED','PARTIAL')) AND i.kind = ANY(${ik}) ${wi.and}
+     GROUP BY i.kind, i.status`, wi.params);
   const OPEN = ['DRAFT', 'PENDING', 'APPROVED', 'PARTIAL'];
   const indents = {
     open: indentStatus.filter((x) => OPEN.includes(x.status)).reduce((a, x) => a + x.n, 0),
@@ -49,6 +49,7 @@ r.get('/dashboard', async (req, res) => {
     by_status: indentStatus,
   };
   const wo = mk();
+  wo.add('i.kind = ANY(?)', indentKinds(req.user));
   const overdue = await one<any>(
     `SELECT COUNT(*)::int n FROM indents i JOIN sites s ON s.id=i.site_id
      WHERE i.status IN ('PENDING','APPROVED','PARTIAL') AND i.required_date < CURRENT_DATE ${wo.and}`, wo.params);
@@ -144,9 +145,10 @@ r.get('/alerts', async (req, res) => {
   const alerts: { type: string; severity: 'high' | 'medium' | 'low'; title: string; detail: string; link?: string }[] = [];
   const mk = () => siteFilters(req, new Where());
 
+  // only alerts whose page the person can open
   if (u.role !== 'VENDOR' && u.role !== 'FINANCE') {
     const w = mk();
-    const low = await q(
+    const low = !hasAccess(u, 'stock') ? [] : await q(
       `SELECT s.id site_id, s.name site, i.name item, i.uom, st.qty, COALESCE(sis.reorder_level,i.reorder_level) rl
        FROM v_site_stock st JOIN sites s ON s.id=st.site_id JOIN items i ON i.id=st.item_id
        LEFT JOIN site_item_settings sis ON sis.site_id=st.site_id AND sis.item_id=st.item_id
@@ -156,18 +158,19 @@ r.get('/alerts', async (req, res) => {
         detail: `${x.site}: ${x.qty} ${x.uom} (reorder at ${x.rl})`, link: `/stock?site_id=${x.site_id}` });
 
     const wo = mk();
-    const od = await q(`SELECT i.id, i.indent_no, s.name site, i.required_date FROM indents i JOIN sites s ON s.id=i.site_id
+    wo.add('i.kind = ANY(?)', indentKinds(u));
+    const od = await q(`SELECT i.id, i.kind, i.indent_no, s.name site, i.required_date FROM indents i JOIN sites s ON s.id=i.site_id
        WHERE i.status IN ('PENDING','APPROVED','PARTIAL') AND i.required_date < CURRENT_DATE ${wo.and} ORDER BY i.required_date LIMIT 100`, wo.params);
     for (const x of od)
-      alerts.push({ type: 'INDENT_OVERDUE', severity: 'high', title: `Indent ${x.indent_no} overdue`, detail: `${x.site}, required ${x.required_date}`, link: `/indents/${x.id}` });
+      alerts.push({ type: 'INDENT_OVERDUE', severity: 'high', title: `Indent ${x.indent_no} overdue`, detail: `${x.site}, required ${x.required_date}`, link: `/${x.kind === 'MILK' ? 'milk' : 'indents'}/${x.id}` });
 
     const wt = mk();
-    const transit = await q(`SELECT d.id, d.dispatch_no, s.name site, d.dispatch_date FROM dispatches d JOIN sites s ON s.id=d.site_id
+    const transit = !hasAccess(u, 'dispatches') ? [] : await q(`SELECT d.id, d.dispatch_no, s.name site, d.dispatch_date FROM dispatches d JOIN sites s ON s.id=d.site_id
        WHERE d.status='IN_TRANSIT' AND d.dispatch_date < CURRENT_DATE - 1 ${wt.and} LIMIT 100`, wt.params);
     for (const x of transit)
       alerts.push({ type: 'DISPATCH_PENDING', severity: 'medium', title: `Dispatch ${x.dispatch_no} not acknowledged`, detail: `${x.site}, sent ${x.dispatch_date}`, link: `/dispatches/${x.id}` });
 
-    if (['BARISTA', 'MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'ADMIN'].includes(u.role)) {
+    if (['BARISTA', 'MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'ADMIN'].includes(u.role) && hasAccess(u, 'consumption')) {
       const wm = mk();
       const missing = await q(`SELECT s.id, s.name FROM sites s WHERE s.active
          AND EXISTS (SELECT 1 FROM stock_ledger l WHERE l.site_id=s.id)
@@ -177,7 +180,7 @@ r.get('/alerts', async (req, res) => {
     }
   }
 
-  if (['SCM', 'ADMIN', 'CBO'].includes(u.role)) {
+  if (['SCM', 'ADMIN', 'CBO'].includes(u.role) && hasAccess(u, 'purchase_orders')) {
     const wl = await q(
       `SELECT w.name wh, i.name item, i.uom, COALESCE(st.qty,0) qty, i.wh_reorder_level rl, i.min_order_qty moq
        FROM warehouses w CROSS JOIN items i LEFT JOIN v_wh_stock st ON st.warehouse_id=w.id AND st.item_id=i.id
@@ -197,12 +200,12 @@ r.get('/alerts', async (req, res) => {
   }
 
   if (['FINANCE', 'ADMIN', 'CBO'].includes(u.role)) {
-    const due = await q(`SELECT b.id, b.bill_no, v.name vendor, b.due_date, b.balance FROM v_vendor_bill_status b JOIN vendors v ON v.id=b.vendor_id
+    const due = !hasAccess(u, 'payables') ? [] : await q(`SELECT b.id, b.bill_no, v.name vendor, b.due_date, b.balance FROM v_vendor_bill_status b JOIN vendors v ON v.id=b.vendor_id
        WHERE b.status<>'PAID' AND b.due_date <= CURRENT_DATE + 3 ORDER BY b.due_date LIMIT 100`);
     for (const x of due)
       alerts.push({ type: 'VENDOR_DUE', severity: x.due_date < today() ? 'high' : 'medium',
         title: `${x.due_date < today() ? 'Overdue' : 'Due soon'}: pay ${x.vendor}`, detail: `Bill ${x.bill_no}, ₹${x.balance.toFixed(2)} due ${x.due_date}`, link: '/finance/payables' });
-    const rec = await q(`SELECT i.invoice_no, c.name client, i.due_date, i.balance FROM v_client_invoice_status i JOIN clients c ON c.id=i.client_id
+    const rec = !hasAccess(u, 'receivables') ? [] : await q(`SELECT i.invoice_no, c.name client, i.due_date, i.balance FROM v_client_invoice_status i JOIN clients c ON c.id=i.client_id
        WHERE i.status<>'PAID' AND i.due_date < CURRENT_DATE ORDER BY i.due_date LIMIT 100`);
     for (const x of rec)
       alerts.push({ type: 'CLIENT_OVERDUE', severity: 'medium', title: `Collect from ${x.client}`, detail: `Invoice ${x.invoice_no}, ₹${x.balance.toFixed(2)} overdue since ${x.due_date}`, link: '/sales/invoices' });
@@ -223,9 +226,9 @@ r.get('/alerts', async (req, res) => {
     else w.add(`i.status='PENDING' AND i.current_stage = ?`, u.role);
     const n = await one<any>(`SELECT COUNT(*) FILTER (WHERE i.kind<>'MILK')::int n, COUNT(*) FILTER (WHERE i.kind='MILK')::int milk
                               FROM indents i JOIN sites s ON s.id=i.site_id ${w.sql}`, w.params);
-    if (n.milk) alerts.unshift({ type: 'ACTION', severity: 'high', title: `${n.milk} milk indent${n.milk > 1 ? 's' : ''} to approve`,
+    if (n.milk && canSeeIndent(u, 'MILK')) alerts.unshift({ type: 'ACTION', severity: 'high', title: `${n.milk} milk indent${n.milk > 1 ? 's' : ''} to approve`,
       detail: 'Approve them together and download the list as a PDF', link: '/milk?status=PENDING' });
-    if (n.n) alerts.unshift({ type: 'ACTION', severity: 'high', title: `${n.n} indent${n.n > 1 ? 's' : ''} need your action`,
+    if (n.n && canSeeIndent(u, 'GENERAL')) alerts.unshift({ type: 'ACTION', severity: 'high', title: `${n.n} indent${n.n > 1 ? 's' : ''} need your action`,
       detail: u.role === 'WAREHOUSE_EXEC' ? 'Approved indents waiting for a delivery challan' : 'Waiting for your approval', link: '/indents?awaiting_me=true' });
   }
   if (hasAccess(u, 'problems')) {
@@ -477,9 +480,12 @@ const REPORTS: Record<string, ReportDef> = {
   },
 };
 
+/** Milk reports have their own access */
+const canRun = (req: Request, d: ReportDef) => hasAccess(req.user, d.group === 'milk' ? 'milk_reports' : 'reports');
+
 r.get('/reports', (req, res) => {
   // reports without a site can only be run by people who see every site
-  res.json(Object.entries(REPORTS).filter(([, d]) => d.siteAlias || req.user.siteIds === null).map(([key, d]) => ({
+  res.json(Object.entries(REPORTS).filter(([, d]) => canRun(req, d) && (d.siteAlias || req.user.siteIds === null)).map(([key, d]) => ({
     key, label: d.label, group: d.group ?? 'general', default_group: d.defaultGroup ?? (d.group === 'milk' ? 'd' : undefined),
     dims: d.dims, measures: Object.keys(d.measures), dated: !!d.dateCol,
   })));
@@ -488,6 +494,7 @@ r.get('/reports', (req, res) => {
 r.get('/reports/:key', async (req, res) => {
   const def = REPORTS[req.params.key];
   if (!def) throw bad('Unknown report');
+  if (!canRun(req, def)) throw forbidden();
   const w = new Where();
   if (def.siteAlias) siteFilters(req, w, def.siteAlias);
   else if (req.user.siteIds !== null) throw bad('This report is not available for your role');

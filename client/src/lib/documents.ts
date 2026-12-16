@@ -1,6 +1,6 @@
 /** PDF layouts for purchase orders, GRNs, delivery challans, site GRNs and invoices */
 import { amt, downloadPdf, qtyText } from './pdf';
-import { fmtDate, litres, milkTotals } from './format';
+import { fmtDate, fmtDateAt, litres, milkTotals } from './format';
 
 const lineTax = (qty: number, rate: number, gst: number) => (qty * rate * (gst || 0)) / 100;
 
@@ -24,7 +24,7 @@ export function poPdf(d: any) {
 export function grnPdf(g: any) {
   const total = g.lines.reduce((a: number, l: any) => a + l.qty_received * l.rate, 0);
   return downloadPdf({
-    title: 'GOODS RECEIPT NOTE', number: g.grn_no, date: fmtDate(g.grn_date),
+    title: 'GOODS RECEIPT NOTE', number: g.grn_no, date: fmtDateAt(g.grn_date, g.grn_time),
     parties: [
       { label: 'Vendor', lines: [g.vendor_name, g.vendor_address, g.vendor_gstin && `GSTIN: ${g.vendor_gstin}`] },
       { label: 'Received at', lines: [g.deliver_to, g.deliver_address] },
@@ -48,7 +48,7 @@ export function dcPdf(d: any) {
       { label: 'Deliver to', lines: [d.site_name, d.site_address, d.site_city, d.client_name, d.client_gstin && `GSTIN: ${d.client_gstin}`] },
     ],
     meta: [['Indent', d.indent_no], ['Vehicle', d.vehicle_no], ['Driver', d.driver_name], ['Raised by', d.created_by_name], ['Approved by', d.approved_by_name],
-      ['Received', d.received_date ? `${fmtDate(d.received_date)} by ${d.received_by_name ?? ''}` : null]],
+      ['Received', d.received_date ? `${fmtDateAt(d.received_date, d.received_time)} by ${d.received_by_name ?? ''}` : null]],
     columns: [{ header: '#' }, { header: 'Item' }, { header: 'Qty sent', align: 'right' }, ...(received ? [{ header: 'Qty received', align: 'right' as const }] : [])],
     rows: d.lines.map((l: any, i: number) => [i + 1, l.item_name, qtyText(l.qty_dispatched, l.uom), ...(received ? [l.qty_received === null ? '' : qtyText(l.qty_received, l.uom)] : [])]),
     notes: d.notes, signatures: ['Dispatched by', 'Approved by (SCM)', 'Received by (site)'], filename: `${d.dispatch_no}.pdf`,
@@ -60,7 +60,7 @@ export function siteGrnPdf(r: any) {
   const priced = r.lines.every((l: any) => l.rate !== undefined);
   const total = r.lines.reduce((a: number, l: any) => a + l.qty * l.rate, 0);
   return downloadPdf({
-    title: 'SITE GOODS RECEIPT', number: r.receipt_no, date: fmtDate(r.receipt_date),
+    title: 'SITE GOODS RECEIPT', number: r.receipt_no, date: fmtDateAt(r.receipt_date, r.receipt_time),
     parties: [
       { label: 'Vendor', lines: [r.vendor_name, r.vendor_address, r.vendor_gstin && `GSTIN: ${r.vendor_gstin}`] },
       { label: 'Received at', lines: [r.site_name, r.site_address, r.site_city, r.client_name] },

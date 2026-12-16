@@ -2,7 +2,7 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Too
 import { Link, useNavigate } from 'react-router-dom';
 import { useApi, useQueryState } from '../lib/hooks';
 import { qs } from '../lib/api';
-import { money, moneyShort, num, fmtDate } from '../lib/format';
+import { addDays, money, moneyShort, num, fmtDate } from '../lib/format';
 import { Badge, Card, ErrorBox, Icon, Kpi, PageHeader, Spinner, Tabs } from '../components/ui';
 import { QUICK } from '../components/Layout';
 import { SliceBar, defaultRange } from '../components/Filters';
@@ -38,6 +38,15 @@ export default function Dashboard() {
   const quick = QUICK.filter((i) => allowed(i.module!, i.level));
 
   const kp = d?.kpis;
+  // milk indents have their own page, so each group links to its own
+  const milkDays = d && `&from=${d.from}&to=${addDays(d.to, 1)}`;
+  const milkStatus = (s: string) => (s === 'PENDING' ? '/milk?status=PENDING' : `/milk?status=${['APPROVED', 'PARTIAL', 'FULFILLED', 'CLOSED'].includes(s) ? 'APPROVED' : 'ALL'}${milkDays}`);
+  const indentGroups = [
+    { kind: 'GENERAL', label: 'Indents', show: allowed('indents'), link: (s: string) => `/indents?status=${s}` },
+    { kind: 'MILK', label: 'Milk indents', show: allowed('milk_indents'), link: milkStatus },
+  ].map((g) => ({ ...g, rows: (d?.indents.by_status ?? []).filter((x: any) => x.kind === g.kind).sort((a: any, b: any) => b.n - a.n) })).filter((g) => g.show && g.rows.length);
+  const onlyMilk = !allowed('indents') || (indentGroups.length > 0 && indentGroups.every((g) => g.kind === 'MILK'));
+  const openIndents = onlyMilk ? `/milk?status=ALL${milkDays}` : '/indents?status=OPEN';
   return (
     <>
       <PageHeader title={`Hello, ${user?.name.split(' ')[0]}`} subtitle={d ? `${fmtDate(d.from)} – ${fmtDate(d.to)} · ${user?.siteIds ? `${user.siteIds.length} assigned site(s)` : 'All sites'}` : 'Operations overview'} />
@@ -55,7 +64,7 @@ export default function Dashboard() {
             <Kpi label="Consumed" value={moneyShort(kp.consumption_value)} sub={`Wastage ${moneyShort(kp.wastage_value)}`} icon="cup" tone="teal" to="/reports?key=consumption" />
             <Kpi label="Site stock value" value={moneyShort(kp.site_stock_value)} sub={kp.wh_stock_value !== null ? `Warehouse ${moneyShort(kp.wh_stock_value)}` : undefined} icon="box" tone="green" to="/stock" />
             <Kpi label="Reorder alerts" value={num(kp.low_stock)} sub="items at / below reorder level" icon="alert" tone={kp.low_stock ? 'amber' : 'green'} to="/stock?stock_status=ALERT" />
-            <Kpi label="Open indents" value={num(kp.indents_open)} sub={<>{kp.indents_overdue > 0 && <span className="text-red">{kp.indents_overdue} overdue · </span>}{kp.indents_closed} closed</>} icon="clipboard" tone="amber" to="/indents?status=OPEN" />
+            <Kpi label="Open indents" value={num(kp.indents_open)} sub={<>{kp.indents_overdue > 0 && <span className="text-red">{kp.indents_overdue} overdue · </span>}{kp.indents_closed} closed</>} icon="clipboard" tone="amber" to={openIndents} />
             {showFinance && <Kpi label="Vendor payables" value={moneyShort(kp.payables_open)} sub={<span className={kp.payables_overdue > 0 ? 'text-red' : ''}>{moneyShort(kp.payables_overdue)} overdue</span>} icon="rupee" tone="red" to="/finance/payables" />}
             {allowed('receivables') && <Kpi label="Customer receivables" value={moneyShort(kp.receivables_open)} sub={`${moneyShort(kp.receivables_overdue)} overdue`} icon="file" tone="blue" to="/finance/receivables" />}
             <Kpi label="Staff present today" value={`${kp.staff_present}/${kp.staff_deployed}`} sub={`${kp.staff_deployed - kp.staff_marked} not marked yet`} icon="users" tone="teal" to="/attendance" />
@@ -77,23 +86,23 @@ export default function Dashboard() {
           </Card>
 
           <div className="grid grid-2">
-            <Card title="Indents" actions={<button className="btn btn-ghost btn-sm" onClick={() => nav('/indents?status=OPEN')}>View open</button>}>
+            <Card title="Indents" actions={<button className="btn btn-ghost btn-sm" onClick={() => nav(openIndents)}>View open</button>}>
               <div className="stats" style={{ marginBottom: '1rem' }}>
                 <div className="stat"><span className="muted">Open</span><strong style={{ fontSize: '1.4rem' }}>{d.indents.open}</strong></div>
                 <div className="stat"><span className="muted">Closed (period)</span><strong style={{ fontSize: '1.4rem' }}>{d.indents.closed}</strong></div>
                 <div className="stat"><span className="muted">Overdue</span><strong style={{ fontSize: '1.4rem' }} className={kp.indents_overdue ? 'text-red' : ''}>{kp.indents_overdue}</strong></div>
               </div>
               <div className="stack" style={{ gap: '.5rem' }}>
-                {[...d.indents.by_status].sort((a: any, b: any) => b.n - a.n).map((s: any) => {
+                {indentGroups.flatMap((g) => [<strong key={g.kind} className="small">{g.label}</strong>, ...g.rows.map((s: any) => {
                   const max = Math.max(...d.indents.by_status.map((x: any) => x.n));
                   return (
-                    <a key={s.status} className="row gap" style={{ color: 'var(--text)' }} href={`/indents?status=${s.status}`} onClick={(e) => { e.preventDefault(); nav(`/indents?status=${s.status}`); }}>
+                    <a key={g.kind + s.status} className="row gap" style={{ color: 'var(--text)' }} href={g.link(s.status)} onClick={(e) => { e.preventDefault(); nav(g.link(s.status)); }}>
                       <span style={{ width: 92 }}><Badge>{s.status}</Badge></span>
                       <span className="grow progress" style={{ height: 10 }}><span style={{ width: `${(s.n / max) * 100}%`, background: C1 }} /></span>
                       <strong style={{ width: 48, textAlign: 'right' }}>{s.n}</strong>
                     </a>
                   );
-                })}
+                })])}
               </div>
             </Card>
 

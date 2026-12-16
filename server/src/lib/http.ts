@@ -32,6 +32,15 @@ export const today = () => indiaDay.format(new Date());
 const indiaTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 /** The time in India now, as HH:MM */
 export const nowTime = () => indiaTime.format(new Date());
+/** When goods arrived. Left out, it is now for a receipt dated today and unknown for an earlier one. */
+export function arrivalTime(v: unknown, day: string): string | null {
+  const s = str(v);
+  if (!s) return day === today() ? nowTime() : null;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) throw bad('Enter the GRN time as HH:MM');
+  const soon = indiaTime.format(new Date(Date.now() + 5 * 60_000)); // phone clocks can run a little fast
+  if (day === today() && s > soon && soon > '00:05') throw bad('The GRN time cannot be in the future');
+  return s;
+}
 export const addDays = (d: string, n: number) => {
   const x = new Date(d + 'T00:00:00Z');
   x.setUTCDate(x.getUTCDate() + n);

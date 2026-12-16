@@ -50,9 +50,18 @@ export function fmtDateTime(v: unknown) {
   return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
+/** "14:05:00" as "2:05 pm" */
+export function fmtTime(v: unknown) {
+  const [h, m] = String(v ?? '').split(':');
+  return m ? `${Number(h) % 12 || 12}:${m} ${Number(h) < 12 ? 'am' : 'pm'}` : '';
+}
+/** A date with the time beside it, where one was recorded */
+export const fmtDateAt = (d: unknown, t: unknown) => [fmtDate(d), fmtTime(t)].filter(Boolean).join(', ');
+
 const pad = (n: number) => String(n).padStart(2, '0');
 export const isoDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const today = () => isoDate(new Date());
+export const nowTime = () => `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`;
 export const addDays = (s: string, n: number) => {
   const d = new Date(s + 'T00:00:00');
   d.setDate(d.getDate() + n);
