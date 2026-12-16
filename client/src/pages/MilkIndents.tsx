@@ -99,7 +99,7 @@ export default function MilkIndents() {
             { key: 'total_qty', label: 'Total', align: 'right', render: (r) => litres(r.total_qty) },
             { key: 'required_date', label: 'Needed on', render: (r) => fmtDate(r.required_date) },
             { key: 'status', label: 'Status', value: (r) => indentStatus(r.status), render: (r) => <Badge>{indentStatus(r.status)}</Badge> },
-            { key: 'created_by_name', label: 'Raised by', hideMobile: true },
+            { key: 'approved_by_name', label: 'Approved by', render: (r) => r.approved_by_name ?? <span className="muted">—</span> },
           ]} />
       </Card>
       {approver && pending && rows.length > 0 && (

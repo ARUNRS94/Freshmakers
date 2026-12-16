@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import { q, one, tx, Where, nextDocNo } from '../lib/db.js';
 import { need, assertSite, siteFilters } from '../lib/auth.js';
 import { bad, date, forbidden, lines, must, num } from '../lib/http.js';
-import { audit, stockQty } from '../lib/stock.js';
+import { APPROVED_BY, audit, stockQty } from '../lib/stock.js';
 import { checkMilkDay, loadIndent, onlyVendorFor, SITE_VENDORS, submitIndent } from './operations.js';
 
 const r = Router();
@@ -25,8 +25,7 @@ r.get('/milk/indents', async (req, res) => {
             u.name created_by_name, ap.name approved_by_name, l.lines, l.total_qty
      FROM indents i JOIN sites s ON s.id=i.site_id JOIN clients c ON c.id=s.client_id
      LEFT JOIN vendors v ON v.id=i.vendor_id LEFT JOIN users u ON u.id=i.created_by
-     LEFT JOIN LATERAL (SELECT au.name FROM indent_approvals a JOIN users au ON au.id=a.user_id
-       WHERE a.indent_id=i.id AND a.action='APPROVE' ORDER BY a.acted_at DESC LIMIT 1) ap ON TRUE
+     ${APPROVED_BY}
      LEFT JOIN LATERAL (SELECT SUM(COALESCE(x.qty_approved, x.qty_requested)) total_qty,
          json_agg(json_build_object('item_id', x.item_id, 'item_name', it.name, 'qty', COALESCE(x.qty_approved, x.qty_requested),
            'qty_requested', x.qty_requested, 'qty_fulfilled', x.qty_fulfilled) ORDER BY it.name) lines

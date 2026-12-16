@@ -34,7 +34,7 @@ export default function Indents() {
             { key: 'fulfilled', label: 'Fulfilled', value: (r) => (r.total_qty ? r.fulfilled_qty / r.total_qty : 0), render: (r) => (
               <div className="row gap nowrap"><div className="progress" style={{ width: 60 }}><span style={{ width: `${Math.min(100, (100 * (r.fulfilled_qty || 0)) / (r.total_qty || 1))}%` }} /></div>
                 <span className="small">{Math.round((100 * (r.fulfilled_qty || 0)) / (r.total_qty || 1))}%</span></div>) },
-            { key: 'created_by_name', label: 'Raised by', hideMobile: true, render: (r) => <span>{r.created_by_name}<br /><span className="muted small">{fmtDate(r.indent_date)}</span></span> },
+            { key: 'approved_by_name', label: 'Approved by', render: (r) => (r.approved_by_name ? <span>{r.approved_by_name}<br /><span className="muted small">{fmtDate(r.approved_on)}</span></span> : <span className="muted">—</span>) },
           ]} />
       </Card>
     </>

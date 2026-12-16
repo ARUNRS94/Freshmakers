@@ -110,6 +110,11 @@ export async function clientRate(db: Db, clientId: number, itemId: number, onDat
   return it.category === 'MRP' && it.mrp ? it.mrp : it.std_sale_rate;
 }
 
+/** Last approval of indent i, raised by user u. Someone who needs no approval (such as the Ops Head raising milk) approves by raising it. */
+export const APPROVED_BY = `LEFT JOIN LATERAL (SELECT au.name, (a.acted_at AT TIME ZONE 'Asia/Kolkata')::date AS on_day FROM indent_approvals a JOIN users au ON au.id=a.user_id
+  WHERE a.indent_id=i.id AND i.status IN ('APPROVED','PARTIAL','FULFILLED','CLOSED') AND a.action IN ('APPROVE','SUBMIT')
+  ORDER BY a.action='APPROVE' DESC, a.acted_at DESC LIMIT 1) ap ON TRUE`;
+
 /** Indents (alias i) still waiting for approval or goods. One delivered short by a vendor is done; what a warehouse still owes is not. */
 export const WAITING = `(i.status IN ('PENDING','APPROVED') OR (i.status='PARTIAL' AND i.route='WAREHOUSE'))`;
 

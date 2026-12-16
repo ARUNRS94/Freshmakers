@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { APPROVED_BY } from '../lib/stock.js';
 import type { PoolClient } from 'pg';
 import { q, one, pool, tx, Where, nextDocNo, setting, type Db } from '../lib/db.js';
 import { need, assertSite, canAccessSite, canSeeIndent, indentKinds, hasAccess, siteFilters, type Role, type AuthUser } from '../lib/auth.js';
@@ -61,14 +62,15 @@ r.get('/indents', async (req, res) => {
     else w.add(`i.status IN ('PENDING','APPROVED','PARTIAL')`);
   }
   res.json(await q(
-    `SELECT i.*, s.name site_name, c.name client_name, rg.name region_name, u.name created_by_name,
+    `SELECT i.*, s.name site_name, c.name client_name, rg.name region_name, u.name created_by_name, ap.name approved_by_name, ap.on_day approved_on,
             COUNT(l.id)::int line_count,
             SUM(COALESCE(l.qty_approved,l.qty_requested)) total_qty,
             SUM(LEAST(l.qty_fulfilled, COALESCE(l.qty_approved,l.qty_requested))) fulfilled_qty,
             (i.required_date < CURRENT_DATE AND i.status IN ('PENDING','APPROVED','PARTIAL')) overdue
      FROM indents i JOIN sites s ON s.id=i.site_id JOIN clients c ON c.id=s.client_id JOIN regions rg ON rg.id=s.region_id
      LEFT JOIN users u ON u.id=i.created_by LEFT JOIN indent_lines l ON l.indent_id=i.id
-     ${w.sql} GROUP BY i.id, s.name, c.name, rg.name, u.name
+     ${APPROVED_BY}
+     ${w.sql} GROUP BY i.id, s.name, c.name, rg.name, u.name, ap.name, ap.on_day
      ORDER BY CASE i.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 ELSE 2 END, i.required_date, i.id DESC LIMIT 1000`, w.params));
 });
 
