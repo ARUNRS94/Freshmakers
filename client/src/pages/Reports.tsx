@@ -1,17 +1,22 @@
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { qs } from '../lib/api';
-import { useApi, useQueryState } from '../lib/hooks';
-import { addDays, litres, money, moneyShort, num, today } from '../lib/format';
-import { Card, ErrorBox, PageHeader } from '../components/ui';
+import { api, qs } from '../lib/api';
+import { useApi, useLookups, useQueryState } from '../lib/hooks';
+import { reportPdf, type ReportColumn } from '../lib/documents';
+import { addDays, downloadCsv, litres, money, moneyShort, num, today } from '../lib/format';
+import { Card, ErrorBox, PageHeader, useToast } from '../components/ui';
 import { SliceBar, defaultRange, type Slicer } from '../components/Filters';
 import { DataTable, type Column } from '../components/DataTable';
 
-const DIM_LABEL: Record<string, string> = { d: 'Date', month: 'Month', region: 'Region', client: 'Customer', site: 'Site', item: 'Item', category: 'Goods type', vendor: 'Vendor', status: 'Status', employee: 'Employee' };
+const DIM_LABEL: Record<string, string> = { d: 'Date', month: 'Month', region: 'Region', client: 'Customer', site: 'Site', item: 'Item', category: 'Goods type', vendor: 'Vendor', status: 'Status', employee: 'Employee',
+  site_code: 'Site code', indent_no: 'Indent', raised_on: 'Raised on', approved_by: 'Approved by', grn_no: 'GRN', bill_no: 'Bill no.', due_date: 'Due date', reference: 'Reference' };
 const MONEY = /value|amount|billed|paid|balance|overdue|received|margin$|rate/;
 const label = (k: string) => k.replace(/_/g, ' ').replace(/pct$/, '%').replace(/^./, (c) => c.toUpperCase());
 const dimKey = (g: string) => (g === 'd' ? 'date' : g);
 
 const LITRES = /^litres/;
+
+/** The only reports offered for now; the others are still there, so add a key (or empty the list for all) to bring them back */
+const SHOWN = ['milk_indents'];
 
 /** What fills each report, shown when it has nothing yet */
 const EMPTY: Record<string, string> = {
@@ -26,8 +31,11 @@ const EMPTY: Record<string, string> = {
 
 /** All reports, or only the milk ones on the Milk reports page */
 export default function Reports({ milk }: { milk?: boolean }) {
+  const toast = useToast();
+  const lk = useLookups();
   const [query, set] = useQueryState({ key: milk ? 'milk_indents' : 'indents' });
-  const { data: all, loading: listing, error: listError } = useApi<any[]>('/reports');
+  const { data: list, loading: listing, error: listError } = useApi<any[]>('/reports');
+  const all = list?.filter((d) => !SHOWN.length || SHOWN.includes(d.key));
   const defs = milk ? all?.filter((d) => d.group === 'milk') : all;
   const def = defs?.find((d) => d.key === query.key) ?? defs?.[0];
   // milk is ordered for tomorrow and this report goes by the day it is needed, so it has to look a day ahead
@@ -53,6 +61,26 @@ export default function Reports({ milk }: { milk?: boolean }) {
   ];
 
   const isMilk = def?.group === 'milk';
+  // the milk CSV has a line per record with its site, vendor and document numbers, whatever the screen is grouped by
+  const exportDetail = async () => {
+    try {
+      const r = await api<any>(`/reports/${f.key}${qs({ ...f, key: undefined, group_by: undefined, measure: undefined, detail: 'true' })}`);
+      downloadCsv(`report-${f.key}`, [...r.group_by.map((g: string) => ({ key: dimKey(g), label: DIM_LABEL[g] ?? g })), { key: 'uom', label: 'UOM' },
+        ...r.measures.map((m: string) => ({ key: m, label: label(m) }))], r.rows);
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
+  };
+  const pdf = () => {
+    const pick = (name: string, list: { id: number; name: string }[] | undefined, id?: string): [string, string][] => (id ? [[name, list?.find((x) => String(x.id) === id)?.name ?? id]] : []);
+    const kind = (m: string): ReportColumn['kind'] => (LITRES.test(m) ? 'litres' : MONEY.test(m) ? 'money' : /pct/.test(m) ? 'pct' : 'number');
+    const dated = def?.dated !== false;
+    reportPdf({ title: data.label, key: f.key, ...(dated ? { from: f.from, to: f.to } : {}), rows: data.rows,
+      filters: [...pick('Region', lk?.regions, f.region_id), ...pick('Customer', lk?.clients, f.client_id), ...pick('Site', lk?.sites, f.site_id), ...pick('Vendor', lk?.vendors, f.vendor_id), ...pick('Item', lk?.items, f.item_id)],
+      columns: [...dims.map((g): ReportColumn => ({ key: dimKey(g), label: DIM_LABEL[g] ?? g, kind: g === 'd' ? 'date' : 'text' })),
+        ...measures.map((m): ReportColumn => ({ key: m, label: label(m), kind: kind(m), sum: !/pct|avg|min|max/.test(m) }))],
+    }).catch(() => toast('The PDF could not be created', 'err'));
+  };
   const has = (d: string) => !isMilk || def.dims.includes(d);
   const slicers: Slicer[] = [...(has('site') ? ['region', 'client', 'site'] as Slicer[] : []), ...(isMilk ? [] : ['category' as Slicer]), 'item', ...(has('vendor') ? ['vendor' as Slicer] : []), ...(def?.dated !== false ? ['dates' as Slicer] : [])];
   const chartRows = (data?.rows ?? []).slice(0, 25).map((r: any) => ({ ...r, _label: dims.map((g) => r[dimKey(g)]).join(' · ') }));
@@ -61,16 +89,16 @@ export default function Reports({ milk }: { milk?: boolean }) {
 
   return (
     <>
-      {milk ? <PageHeader title="Milk reports" subtitle="Daily consumption, orders against deliveries, purchases and vendor payments for milk" />
+      {milk ? <PageHeader title="Milk reports" subtitle="Milk ordered against milk delivered, with the purchase value" />
         : <PageHeader title="Reports" subtitle="Slice any dataset by region, company, site, item, vendor and time" />}
       <Card>
         <div className="form-grid">
-          <label className="field">
+          {(defs?.length ?? 0) > 1 && <label className="field">
             <span className="field-label">Report</span>
             <select className="input" value={f.key} onChange={(e) => set({ key: e.target.value, group_by: undefined, measure: undefined, ...([today(), addDays(today(), 1)].includes(query.to) ? { to: addDays(today(), aheadOf(e.target.value)) } : {}), ...(milk ? { region_id: undefined, client_id: undefined, site_id: undefined, vendor_id: undefined } : {}) })}>
               {defs?.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}
             </select>
-          </label>
+          </label>}
           <div className="field span-2">
             <span className="field-label">Group by (pick one or more)</span>
             <div className="row gap">
@@ -120,7 +148,7 @@ export default function Reports({ milk }: { milk?: boolean }) {
         </Card>
       )}
       <Card pad={false} title={data?.label}>
-        <DataTable loading={loading || listing} rows={data?.rows} empty={EMPTY[f.key] ?? 'Nothing recorded for these dates and filters'} columns={cols} exportName={`report-${f.key}`} rowKey={(_, i) => i} pageSize={100} />
+        <DataTable loading={loading || listing} rows={data?.rows} empty={EMPTY[f.key] ?? 'Nothing recorded for these dates and filters'} columns={cols} exportName={`report-${f.key}`} onExport={isMilk ? exportDetail : undefined} onPdf={pdf} rowKey={(_, i) => i} pageSize={100} />
       </Card>
     </>
   );

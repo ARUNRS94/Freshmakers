@@ -93,7 +93,7 @@ export default function App() {
         <Route path="audit" element={<AuditLog />} />
         <Route path="problems" element={<Problems />} />
         <Route path="employees" element={<Employees />} />
-        <Route path="reports" element={<Reports key="all" />} />
+        <Route path="reports" element={<Navigate to="/milk/reports" replace />} />
         <Route path="masters" element={<MastersHub />} />
         <Route path="masters/users" element={<Users />} />
         <Route path="masters/hierarchy" element={<Hierarchy />} />

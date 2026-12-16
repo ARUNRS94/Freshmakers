@@ -57,9 +57,6 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { to: '/attendance', label: 'Attendance', icon: 'calendar', module: 'attendance' },
     { to: '/employees', label: 'Staff & deployment', icon: 'users', module: 'employees' },
   ] },
-  { group: 'Insights', items: [
-    { to: '/reports', label: 'Reports', icon: 'chart', module: 'reports' },
-  ] },
   { group: 'Setup', items: [
     { to: '/masters', label: 'All masters (import / export)', icon: 'layers', any: MASTER_MODULES },
     { to: '/masters/regions', label: 'Region master', icon: 'map', module: 'regions' },
@@ -87,12 +84,12 @@ const BOTTOM: Record<string, string[]> = {
   BARISTA: ['/', '/consumption', '/indents/new', '/local-purchases/new'],
   MANAGER: ['/', '/consumption', '/indents/new', '/local-purchases/new'],
   SUPERVISOR: ['/', '/consumption', '/indents/new', '/local-purchases/new'],
-  OPS_HEAD: ['/', '/indents', '/planner', '/reports'],
-  CBO: ['/', '/indents', '/reports', '/alerts'],
+  OPS_HEAD: ['/', '/indents', '/planner', '/milk/reports'],
+  CBO: ['/', '/indents', '/milk/reports', '/alerts'],
   SCM: ['/', '/indents', '/dispatches', '/purchase-orders'],
-  FINANCE: ['/', '/finance/payables', '/finance/receivables', '/reports'],
+  FINANCE: ['/', '/finance/payables', '/finance/receivables', '/milk/reports'],
   VENDOR: ['/purchase-orders', '/finance/payables', '/alerts'],
-  ADMIN: ['/', '/indents', '/stock', '/reports'],
+  ADMIN: ['/', '/indents', '/stock', '/milk/reports'],
 };
 
 function ThemeToggle() {

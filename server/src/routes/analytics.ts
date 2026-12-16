@@ -203,10 +203,21 @@ interface ReportDef {
   /** milk reports also have their own page */
   group?: 'milk';
   defaultGroup?: string;
+  /** columns of the CSV, which has a line per record whatever the screen is grouped by */
+  detail?: string[];
 }
 
 const SITE_DIMS = `rg.name region, c.name client, s.name site`;
 const SITE_JOIN = `JOIN sites s ON s.id = X.site_id JOIN clients c ON c.id=s.client_id JOIN regions rg ON rg.id=s.region_id`;
+
+/** Vendors mapped to site s who supply milk i; records such as consumption name no vendor themselves */
+const SITE_MILK_VENDORS = `(SELECT string_agg(mv.name, ', ' ORDER BY mv.name) FROM vendors mv JOIN vendor_sites ms ON ms.vendor_id=mv.id AND ms.site_id=s.id
+  WHERE mv.active AND (NOT EXISTS (SELECT 1 FROM vendor_items mi WHERE mi.vendor_id=mv.id) OR EXISTS (SELECT 1 FROM vendor_items mi WHERE mi.vendor_id=mv.id AND mi.item_id=i.id)))`;
+/** The GRN and site behind vendor bill b */
+const BILL_SITE = `JOIN vendor_bills vb ON vb.id=b.id LEFT JOIN site_receipts bsr ON bsr.id=vb.site_receipt_id LEFT JOIN local_purchases blp ON blp.id=vb.lp_id
+          LEFT JOIN grns bg ON bg.id=vb.grn_id LEFT JOIN purchase_orders bpo ON bpo.id=bg.po_id
+          LEFT JOIN sites s ON s.id=COALESCE(bsr.site_id, blp.site_id, bpo.site_id) LEFT JOIN clients c ON c.id=s.client_id LEFT JOIN regions rg ON rg.id=s.region_id`;
+const BILL_DIMS = `s.code site_code, ${SITE_DIMS}, COALESCE(bsr.receipt_no, blp.lp_no, bg.grn_no) grn_no, b.bill_no`;
 
 const REPORTS: Record<string, ReportDef> = {
   consumption: {
@@ -341,54 +352,65 @@ const REPORTS: Record<string, ReportDef> = {
   },
   milk_consumption: {
     label: 'Milk: daily consumption', group: 'milk',
-    sql: `SELECT x.entry_date d, ${SITE_DIMS}, i.name item, i.uom, x.qty_used, x.qty_wasted,
+    sql: `SELECT x.entry_date d, ${SITE_DIMS}, s.code site_code, ${SITE_MILK_VENDORS} vendor, i.name item, i.uom, x.qty_used, x.qty_wasted,
                  x.qty_used * COALESCE(lr.rate, i.std_purchase_rate) used_value, x.qty_wasted * COALESCE(lr.rate, i.std_purchase_rate) wasted_value
           FROM consumption x ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=x.item_id
           LEFT JOIN LATERAL (SELECT rate FROM stock_ledger l WHERE l.ref_type='CONSUMPTION' AND l.ref_id=x.id LIMIT 1) lr ON TRUE {where} AND i.is_milk`,
     dateCol: 'x.entry_date', siteAlias: 's', itemCol: 'i.id',
     dims: ['d', 'month', 'region', 'client', 'site', 'item'],
+    detail: ['d', 'region', 'client', 'site_code', 'site', 'vendor', 'item'],
     measures: { litres_used: 'SUM(qty_used)', litres_wasted: 'SUM(qty_wasted)', used_value: 'SUM(used_value)', wasted_value: 'SUM(wasted_value)',
       wastage_pct: 'ROUND(100*SUM(qty_wasted)/NULLIF(SUM(qty_used)+SUM(qty_wasted),0),2)' },
   },
   milk_indents: {
     label: 'Milk: ordered vs delivered', group: 'milk',
-    sql: `SELECT x.required_date d, ${SITE_DIMS}, COALESCE(v.name, (SELECT string_agg(DISTINCT rv.name, ', ') FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id JOIN vendors rv ON rv.id=sr.vendor_id WHERE sl.indent_line_id=l.id), 'Not delivered yet') vendor, i.name item, i.uom, CASE x.status WHEN 'PARTIAL' THEN 'Fulfilled with less qty' ELSE x.status::text END status, x.id indent_id,
+    sql: `SELECT x.required_date d, ${SITE_DIMS}, s.code site_code, x.indent_no, to_char(x.indent_date,'YYYY-MM-DD') raised_on,
+                 (SELECT au.name FROM indent_approvals a JOIN users au ON au.id=a.user_id WHERE a.indent_id=x.id AND x.status<>'PENDING' AND a.action IN ('APPROVE','SUBMIT')
+                   ORDER BY a.action='APPROVE' DESC, a.acted_at DESC LIMIT 1) approved_by,
+                 (SELECT string_agg(DISTINCT sr.receipt_no, ', ') FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id WHERE sl.indent_line_id=l.id) grn_no,
+                 COALESCE(v.name, (SELECT string_agg(DISTINCT rv.name, ', ') FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id JOIN vendors rv ON rv.id=sr.vendor_id WHERE sl.indent_line_id=l.id), 'Not delivered yet') vendor, i.name item, i.uom, CASE x.status WHEN 'PARTIAL' THEN 'Fulfilled with less qty' ELSE x.status::text END status, x.id indent_id,
                  l.qty_requested, COALESCE(l.qty_approved,l.qty_requested) qty_approved, l.qty_fulfilled,
+                 l.qty_fulfilled * COALESCE((SELECT SUM(sl.qty*sl.rate)/NULLIF(SUM(sl.qty),0) FROM site_receipt_lines sl WHERE sl.indent_line_id=l.id), i.std_purchase_rate, 0) purchase_value,
                  CASE WHEN x.status IN ('PENDING','APPROVED','PARTIAL') THEN GREATEST(COALESCE(l.qty_approved,l.qty_requested)-l.qty_fulfilled,0) ELSE 0 END qty_pending
           FROM indents x JOIN indent_lines l ON l.indent_id=x.id ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=l.item_id
           LEFT JOIN vendors v ON v.id=x.vendor_id {where} AND i.is_milk AND x.kind<>'LOCAL' AND x.status NOT IN ('DRAFT','CANCELLED','REJECTED')`,
     dateCol: 'x.required_date', siteAlias: 's', itemCol: 'i.id',
     vendorCol: 'COALESCE(x.vendor_id, (SELECT sr.vendor_id FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id WHERE sl.indent_line_id=l.id ORDER BY sr.id DESC LIMIT 1))',
     dims: ['d', 'month', 'region', 'client', 'site', 'vendor', 'item', 'status'],
+    detail: ['d', 'indent_no', 'raised_on', 'region', 'client', 'site_code', 'site', 'vendor', 'item', 'status', 'approved_by', 'grn_no'],
     measures: { indents: 'COUNT(DISTINCT indent_id)', litres_ordered: 'SUM(qty_requested)', litres_approved: 'SUM(qty_approved)',
       litres_delivered: 'SUM(qty_fulfilled)', litres_pending: 'SUM(qty_pending)',
-      delivered_pct: 'ROUND(100*SUM(LEAST(qty_fulfilled,qty_approved))/NULLIF(SUM(qty_approved),0),1)' },
+      delivered_pct: 'ROUND(100*SUM(LEAST(qty_fulfilled,qty_approved))/NULLIF(SUM(qty_approved),0),1)',
+      // rate on the GRN x litres delivered, before GST
+      avg_purchase_rate: 'ROUND(SUM(purchase_value)/NULLIF(SUM(qty_fulfilled),0),2)', purchase_value: 'ROUND(SUM(purchase_value),2)' },
   },
   milk_purchases: {
     label: 'Milk: purchases by vendor', group: 'milk',
-    sql: `SELECT x.d, COALESCE(rg.name, 'Warehouse') region, COALESCE(c.name, 'Warehouse') client, COALESCE(s.name, 'Warehouse') site,
-                 v.name vendor, i.name item, i.uom, x.status, x.doc, x.qty, x.qty*x.rate amount
+    sql: `SELECT x.d, COALESCE(rg.name, 'Warehouse') region, COALESCE(c.name, 'Warehouse') client, COALESCE(s.name, 'Warehouse') site, s.code site_code,
+                 v.name vendor, i.name item, i.uom, x.status, x.doc, x.grn_no, x.bill_no, x.qty, x.qty*x.rate amount
           FROM (
-            SELECT sr.receipt_date d, sr.site_id, sr.vendor_id, l.item_id, l.qty, l.rate, 'Site GRN' status, 'S' || sr.id doc
+            SELECT sr.receipt_date d, sr.site_id, sr.vendor_id, l.item_id, l.qty, l.rate, 'Site GRN' status, 'S' || sr.id doc, sr.receipt_no grn_no, sr.bill_no
               FROM site_receipts sr JOIN site_receipt_lines l ON l.receipt_id=sr.id
             UNION ALL
-            SELECT g.grn_date, p.site_id, p.vendor_id, l.item_id, l.qty_received, l.rate, 'PO GRN', 'G' || g.id
+            SELECT g.grn_date, p.site_id, p.vendor_id, l.item_id, l.qty_received, l.rate, 'PO GRN', 'G' || g.id, g.grn_no, g.vendor_invoice_no
               FROM grns g JOIN grn_lines l ON l.grn_id=g.id JOIN purchase_orders p ON p.id=g.po_id
             UNION ALL
-            SELECT lp.purchase_date, lp.site_id, lp.vendor_id, l.item_id, l.qty, l.rate, 'Local purchase', 'L' || lp.id
+            SELECT lp.purchase_date, lp.site_id, lp.vendor_id, l.item_id, l.qty, l.rate, 'Local purchase', 'L' || lp.id, lp.lp_no, lp.bill_no
               FROM local_purchases lp JOIN local_purchase_lines l ON l.lp_id=lp.id
           ) x JOIN items i ON i.id=x.item_id JOIN vendors v ON v.id=x.vendor_id
           LEFT JOIN sites s ON s.id=x.site_id LEFT JOIN clients c ON c.id=s.client_id LEFT JOIN regions rg ON rg.id=s.region_id {where} AND i.is_milk`,
     dateCol: 'x.d', siteAlias: 's', itemCol: 'i.id', vendorCol: 'x.vendor_id',
     dims: ['d', 'month', 'vendor', 'item', 'region', 'client', 'site', 'status'],
+    detail: ['d', 'region', 'client', 'site_code', 'site', 'vendor', 'item', 'status', 'grn_no', 'bill_no'],
     measures: { deliveries: 'COUNT(DISTINCT doc)', litres_bought: 'SUM(qty)', amount: 'SUM(amount)', avg_rate: 'ROUND(SUM(amount)/NULLIF(SUM(qty),0),2)' },
   },
   milk_stock: {
     label: 'Milk: daily stock movement', group: 'milk',
-    sql: `SELECT x.txn_date d, ${SITE_DIMS}, i.name item, i.uom, x.qty, x.txn_type
+    sql: `SELECT x.txn_date d, ${SITE_DIMS}, s.code site_code, ${SITE_MILK_VENDORS} vendor, i.name item, i.uom, x.qty, x.txn_type
           FROM stock_ledger x ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=x.item_id {where} AND i.is_milk`,
     dateCol: 'x.txn_date', siteAlias: 's', itemCol: 'i.id',
     dims: ['d', 'month', 'region', 'client', 'site', 'item'],
+    detail: ['d', 'region', 'client', 'site_code', 'site', 'vendor', 'item'],
     measures: { litres_in: `COALESCE(SUM(qty) FILTER (WHERE qty>0 AND txn_type<>'ADJUSTMENT'),0)`, litres_used: `COALESCE(-SUM(qty) FILTER (WHERE txn_type='CONSUMPTION'),0)`,
       litres_wasted: `COALESCE(-SUM(qty) FILTER (WHERE txn_type='WASTAGE'),0)`,
       litres_transferred_out: `COALESCE(-SUM(qty) FILTER (WHERE qty<0 AND txn_type NOT IN ('CONSUMPTION','WASTAGE','ADJUSTMENT')),0)`,
@@ -397,21 +419,25 @@ const REPORTS: Record<string, ReportDef> = {
   milk_payables: {
     label: 'Milk: vendor bills and balance due', group: 'milk',
     // each milk line carries its share of the bill's GST and of what has been paid
-    sql: `SELECT b.bill_date d, v.name vendor, i.name item, i.uom, b.status::text status, b.id bill_id, l.qty, z.gross billed, z.gross*z.share paid,
+    sql: `SELECT b.bill_date d, to_char(b.due_date,'YYYY-MM-DD') due_date, ${BILL_DIMS}, v.name vendor, i.name item, i.uom, b.status::text status, b.id bill_id, l.qty, z.gross billed, z.gross*z.share paid,
                  z.gross*(1-z.share) balance, CASE WHEN b.status<>'PAID' AND b.due_date<CURRENT_DATE THEN z.gross*(1-z.share) ELSE 0 END overdue
           FROM v_vendor_bill_status b JOIN vendor_bill_lines l ON l.bill_id=b.id JOIN vendors v ON v.id=b.vendor_id JOIN items i ON i.id=l.item_id
-          CROSS JOIN LATERAL (SELECT l.amount*(1+COALESCE(b.tax_amount/NULLIF(b.amount,0),0)) gross, COALESCE(b.paid/NULLIF(b.amount+b.tax_amount,0),0) share) z {where} AND i.is_milk`,
+          CROSS JOIN LATERAL (SELECT l.amount*(1+COALESCE(b.tax_amount/NULLIF(b.amount,0),0)) gross, COALESCE(b.paid/NULLIF(b.amount+b.tax_amount,0),0) share) z
+          ${BILL_SITE} {where} AND i.is_milk`,
     dateCol: 'b.bill_date', itemCol: 'i.id', vendorCol: 'v.id', defaultGroup: 'vendor',
     dims: ['d', 'month', 'vendor', 'item', 'status'],
+    detail: ['d', 'bill_no', 'due_date', 'region', 'client', 'site_code', 'site', 'vendor', 'item', 'status', 'grn_no'],
     measures: { bills: 'COUNT(DISTINCT bill_id)', litres: 'SUM(qty)', billed: 'ROUND(SUM(billed),2)', paid: 'ROUND(SUM(paid),2)', balance: 'ROUND(SUM(balance),2)', overdue: 'ROUND(SUM(overdue),2)' },
   },
   milk_payments: {
     label: 'Milk: vendor payments made', group: 'milk',
-    sql: `SELECT p.pay_date d, v.name vendor, i.name item, i.uom, p.mode status, p.id payment_id, p.amount*l.amount/NULLIF(b.amount,0) paid
+    sql: `SELECT p.pay_date d, ${BILL_DIMS}, p.reference, v.name vendor, i.name item, i.uom, p.mode status, p.id payment_id, p.amount*l.amount/NULLIF(b.amount,0) paid
           FROM vendor_payments p JOIN vendor_bills b ON b.id=p.bill_id JOIN vendor_bill_lines l ON l.bill_id=b.id
-          JOIN vendors v ON v.id=p.vendor_id JOIN items i ON i.id=l.item_id {where} AND i.is_milk`,
+          JOIN vendors v ON v.id=p.vendor_id JOIN items i ON i.id=l.item_id
+          ${BILL_SITE} {where} AND i.is_milk`,
     dateCol: 'p.pay_date', itemCol: 'i.id', vendorCol: 'v.id',
     dims: ['d', 'month', 'vendor', 'item', 'status'],
+    detail: ['d', 'bill_no', 'region', 'client', 'site_code', 'site', 'vendor', 'item', 'status', 'reference', 'grn_no'],
     measures: { payments: 'COUNT(DISTINCT payment_id)', amount_paid: 'ROUND(SUM(paid),2)' },
   },
 };
@@ -443,14 +469,15 @@ r.get('/reports/:key', async (req, res) => {
   if (req.query.category && def.categoryCol) w.add(`${def.categoryCol}::text = ?`, String(req.query.category));
   const base = def.sql.replace('{where}', w.parts.length ? w.sql : 'WHERE TRUE');
 
-  const groupBy = String(req.query.group_by ?? def.dims[0]).split(',').filter((g) => def.dims.includes(g));
+  const detail = req.query.detail === 'true' ? def.detail : undefined;
+  const groupBy = detail ?? String(req.query.group_by ?? def.dims[0]).split(',').filter((g) => def.dims.includes(g));
   if (!groupBy.length) groupBy.push(def.dims[0]);
   const dimSql = groupBy.map((g) => (g === 'month' ? `to_char(d,'YYYY-MM') AS month` : g === 'd' ? `to_char(d,'YYYY-MM-DD') AS date` : g));
   if (groupBy.includes('item')) dimSql.push('MAX(uom) AS uom');
   const meas = Object.entries(def.measures).map(([k, v]) => `${v} AS ${k}`);
   const rows = await q(
     `SELECT ${[...dimSql, ...meas].join(', ')} FROM (${base}) z GROUP BY ${groupBy.map((_, i) => i + 1).join(',')}
-     ORDER BY ${groupBy.map((_, i) => i + 1).join(',')} LIMIT 5000`, w.params);
+     ORDER BY ${groupBy.map((_, i) => i + 1).join(',')} LIMIT ${detail ? 50000 : 5000}`, w.params);
   res.json({ key: req.params.key, label: def.label, group_by: groupBy, measures: Object.keys(def.measures), rows });
 });
 

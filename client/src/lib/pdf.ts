@@ -32,6 +32,9 @@ export interface PdfDoc {
   compact?: boolean;
   /** Compact documents: rows under a heading that is repeated on every page they run to; used in place of `rows` */
   sections?: { title: string; note?: string; rows: PdfCell[][] }[];
+  /** Compact documents: a totals row inside the table, after its last row */
+  foot?: string[];
+  landscape?: boolean;
   /** Compact documents: heading over `totals`, which sit under the product and quantity columns */
   totalsTitle?: string;
 }
@@ -151,6 +154,8 @@ function compactBody(doc: Doc, autoTable: typeof import('jspdf-autotable').defau
         d.columns.map((c) => ({ content: c.header, styles: { halign: c.align ?? ('left' as const) } })),
       ],
       body: rows.map((r) => r.map((c, i) => (d.columns[i].litres ? c.map(() => ' ') : c).join('\n'))),
+      foot: d.foot ? [d.foot.map((content, i) => ({ content, styles: { halign: d.columns[i].align ?? ('left' as const) } }))] : undefined, showFoot: 'lastPage' as const,
+      footStyles: { fillColor: band.fillColor, textColor: BRAND, fontSize: SIZE, fontStyle: 'bold' as const },
       headStyles: { fillColor: BRAND, textColor: 255, fontSize: SIZE },
       bodyStyles: { lineWidth: { bottom: 0.15 } },
       didDrawCell: (h) => { if (h.section === 'body' && d.columns[h.column.index].litres) drawLitres(h.cell, rows[h.row.index][h.column.index]); },
@@ -270,7 +275,7 @@ function fullBody(doc: Doc, autoTable: typeof import('jspdf-autotable').default,
 /** Builds a one-document A4 PDF and downloads it */
 export async function downloadPdf(d: PdfDoc) {
   const [{ jsPDF }, { default: autoTable }, co, mark] = await Promise.all([import('jspdf'), import('jspdf-autotable'), companyProfile(), logoImage()]);
-  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: d.landscape ? 'landscape' : 'portrait' });
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
   const M = d.compact ? 8 : 14;

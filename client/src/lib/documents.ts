@@ -133,6 +133,29 @@ export function milkListPdf(list: any[]) {
   });
 }
 
+export interface ReportColumn { key: string; label: string; kind: 'text' | 'date' | 'litres' | 'money' | 'pct' | 'number'; sum?: boolean }
+
+/** A report as it is on screen: the same grouping, filters and totals */
+export function reportPdf(r: { title: string; key: string; from?: string; to?: string; filters: [string, string][]; columns: ReportColumn[]; rows: any[] }) {
+  const nums = r.columns.filter((c) => c.kind !== 'text' && c.kind !== 'date');
+  const landscape = r.columns.length > 7;
+  const numWidth = Math.min(19, Math.max(15, ((landscape ? 281 : 194) * 0.62) / Math.max(1, nums.length)));
+  // every figure in a column has the same number of decimals, so they line up
+  const decimals = (c: ReportColumn) => (c.kind === 'money' ? 2 : c.kind === 'pct' ? 1
+    : Math.max(c.kind === 'litres' ? 2 : 0, ...r.rows.map((x) => (String(Math.round(Number(x[c.key] ?? 0) * 1000) / 1000).split('.')[1] ?? '').length)));
+  const format = new Map(nums.map((c) => { const n = decimals(c); return [c.key, new Intl.NumberFormat('en-IN', { minimumFractionDigits: n, maximumFractionDigits: n })]; }));
+  const cell = (c: ReportColumn, v: any) => (v === null || v === undefined || v === '' ? '-' : c.kind === 'date' ? fmtDate(v) : c.kind === 'text' ? String(v) : format.get(c.key)!.format(Number(v)) + (c.kind === 'pct' ? '%' : ''));
+  const period = r.from && r.to ? `${fmtDate(r.from)} to ${fmtDate(r.to)}` : `As of ${fmtDate(new Date().toLocaleDateString('en-CA'))}`;
+  return downloadPdf({
+    title: r.title.replace(/^Milk: /, 'Milk ').toUpperCase(), number: `${r.rows.length} ${r.rows.length === 1 ? 'row' : 'rows'}`, date: period, parties: [],
+    meta: [['Period', period], ...r.filters], compact: true, landscape,
+    columns: r.columns.map((c) => ({ header: c.kind === 'money' ? `${c.label} (Rs.)` : c.label, ...(format.has(c.key) ? { align: 'right' as const, width: numWidth } : c.kind === 'date' && r.columns.some((x) => x.kind === 'text') ? { width: 17 } : {}) })),
+    rows: r.rows.map((x) => r.columns.map((c) => cell(c, x[c.key]))),
+    foot: r.rows.length > 1 ? r.columns.map((c, i) => (c.sum ? cell(c, r.rows.reduce((a, x) => a + Number(x[c.key] ?? 0), 0)) : i === 0 ? 'Total' : '')) : undefined,
+    filename: `report-${r.key}${r.from ? `-${r.from}-to-${r.to}` : ''}.pdf`,
+  });
+}
+
 export function invoicePdf(inv: any) {
   return downloadPdf({
     title: 'TAX INVOICE', number: inv.invoice_no, date: fmtDate(inv.invoice_date), status: inv.status,

@@ -25,6 +25,10 @@ interface Props<T> {
   rowKey?: (row: T, i: number) => string | number;
   search?: boolean;
   exportName?: string;
+  /** replaces the plain export of the rows on screen */
+  onExport?: () => void;
+  /** adds a PDF button beside CSV */
+  onPdf?: () => void;
   empty?: ReactNode;
   pageSize?: number;
   toolbar?: ReactNode;
@@ -32,7 +36,7 @@ interface Props<T> {
 }
 
 export function DataTable<T extends Record<string, any>>({
-  columns, rows, loading, onRowClick, rowKey, search = true, exportName, empty, pageSize = 50, toolbar, rowClass,
+  columns, rows, loading, onRowClick, rowKey, search = true, exportName, onExport, onPdf, empty, pageSize = 50, toolbar, rowClass,
 }: Props<T>) {
   const [term, setTerm] = useState('');
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
@@ -83,11 +87,12 @@ export function DataTable<T extends Record<string, any>>({
           {toolbar}
           <span className="dt-count muted">{filtered.length} rows</span>
           {exportName && (
-            <button className="btn btn-ghost btn-sm" onClick={() => downloadCsv(exportName, columns.map((c) => ({ key: c.key, label: c.label })),
-              filtered.map((r) => Object.fromEntries(columns.map((c) => [c.key, val(c, r)]))))}>
-              <Icon name="download" size={15} /> <span className="hide-xs">CSV</span>
+            <button className="btn btn-ghost btn-sm" onClick={onExport ?? (() => downloadCsv(exportName, columns.map((c) => ({ key: c.key, label: c.label })),
+              filtered.map((r) => Object.fromEntries(columns.map((c) => [c.key, val(c, r)])))))}>
+              <Icon name="download" size={15} /> <span className={onPdf ? '' : 'hide-xs'}>CSV</span>
             </button>
           )}
+          {onPdf && <button className="btn btn-ghost btn-sm" disabled={!rows?.length} onClick={onPdf}><Icon name="download" size={15} /> PDF</button>}
         </div>
       )}
       {loading && !rows ? (
