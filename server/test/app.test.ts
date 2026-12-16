@@ -124,10 +124,47 @@ test('vendors are mapped to sites, and milk is only for today or tomorrow', asyn
   assert.equal((await receive(here, local.data.id, 50)).status, 201);
   assert.equal((await call('/finance/vendor-bills')).data.find((b: any) => b.vendor_id === local.data.id).amount, 200, 'no agreed rate, so the bill rate is used');
 
+  const otherMilk = await call('/items', { body: { code: 'MILK-B', name: 'Milk Blue', category: 'SUPPLY', category_id: milk.category_id, uom: 'LTR', is_milk: true } });
+  const raiseOther = (site_id: number) => call('/milk/indents', { body: { site_id, required_date: day(1), lines: [{ item_id: otherMilk.data.id, qty: 1 }] } });
+  assert.match((await raiseOther(site.id)).data.error, /does not supply Milk Blue/);
+  assert.equal((await raiseOther(other.id)).status, 201, 'no vendor is mapped to that site, so any milk is allowed');
+
   // mapping a vendor after the indent was raised still fills them in on the GRN
   await db.query('UPDATE indents SET vendor_id=NULL WHERE id=$1', [there.id]);
   assert.equal((await detail(there.id)).likely_vendor_id, first.id);
   await call(`/vendors/${local.data.id}`, { method: 'PUT', body: { active: false } });
+});
+
+test('adding a user also adds the linked employee, and that is the only way to add one', async () => {
+  const people = async () => (await call('/employees')).data as any[];
+  const refused = await call('/employees', { body: { code: 'EMP777', name: 'Direct' } });
+  assert.equal(refused.status, 400);
+  assert.match(refused.data.error, /Users/);
+  const csvAdd = (await call('/master-data/employees/import', { body: { csv: 'Employee Code,Name\nEMP777,Direct', dry_run: false } })).data;
+  assert.equal(csvAdd.applied, false);
+  assert.match(csvAdd.errors[0].message, /Users/);
+
+  const before = await people();
+  const [a, b] = await Promise.all(['Asha', 'Bala'].map((name) => call('/users', { body: { name, role: 'SUPERVISOR', employee: { phone: '98100', monthly_salary: '30000' } } })));
+  assert.equal(a.status, 201, JSON.stringify(a.data));
+  assert.equal(b.status, 201, JSON.stringify(b.data));
+  assert.notEqual(a.data.employee_code, b.data.employee_code);
+  assert.equal(a.data.login, a.data.employee_code.toLowerCase(), 'no username or email given, so the employee code is the login');
+  assert.ok(await signIn(a.data.login, a.data.password));
+  const asha = (await people()).find((e) => e.login_user_id === a.data.id);
+  assert.deepEqual([asha.name, asha.designation, asha.phone, Number(asha.monthly_salary)], ['Asha', 'Supervisor', '98100', 30000]);
+
+  // a login that fails to save leaves no employee behind
+  assert.notEqual((await call('/users', { body: { name: 'Clash', role: 'BARISTA', username: a.data.login } })).status, 201);
+  assert.equal((await people()).length, before.length + 2);
+  // one login per employee; renaming the login renames the employee
+  assert.match((await call('/users', { body: { name: 'X', username: 'second_login', role: 'BARISTA', employee_id: asha.id } })).data.error, /already has a login/);
+  assert.equal((await call(`/users/${a.data.id}`, { method: 'PUT', body: { name: 'Asha K', role: 'SUPERVISOR', employee_id: asha.id } })).status, 200);
+  assert.equal((await people()).find((e) => e.id === asha.id).name, 'Asha K');
+  // vendor logins are not staff
+  const vendor = (await call('/vendors')).data[0];
+  assert.equal((await call('/users', { body: { name: 'V', username: 'vendor_login', role: 'VENDOR', vendor_id: vendor.id } })).data.employee_code, null);
+  assert.equal((await people()).length, before.length + 2);
 });
 
 test('every import template works with its own examples, and an export imports back unchanged', async () => {
@@ -135,6 +172,8 @@ test('every import template works with its own examples, and an export imports b
   const csv = (f: any, rows: any[]) => [f.columns.map((c: any) => cell(c.label)), ...rows.map((x) => f.columns.map((c: any) => cell(x[c.key])))].map((x) => x.join(',')).join('\n');
   const load = async (key: string, text: string) => (await call(`/master-data/${key}/import`, { body: { csv: text, dry_run: false } })).data;
   const masters = (await call('/master-data')).data as { key: string }[];
+  // the employee file only updates people who were added as users
+  for (const code of ['EMP9000', 'EMP9001']) assert.equal((await call('/users', { body: { name: code, role: 'BARISTA', employee: { code } } })).status, 201);
   for (const { key } of masters) {
     const t = (await call(`/master-data/${key}/template`)).data;
     assert.match((await call(`/master-data/${key}/import`, { body: { csv: csv(t, t.rows) } })).data.error, /no data rows/, key); // an untouched template adds nothing

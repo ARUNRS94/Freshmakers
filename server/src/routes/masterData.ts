@@ -165,7 +165,8 @@ async function runImport(def: MasterDef, csv: string, dryRun: boolean, req: Requ
         if (first) fail(keyFields.map((f) => f.label).join(' + '), `Same record as row ${first}`);
         else seen.set(key, line);
       }
-      if (keyComplete && !found)
+      if (keyComplete && !found && def.noCreate) fail(keyFields[0].label, `No employee has this code. ${def.noCreate}`);
+      else if (keyComplete && !found)
         for (const f of def.fields) if (f.required && values[f.column] === undefined && !invalid.has(f.column)) fail(f.label, 'is required for a new record');
       if (scope !== null) {
         const col = def.siteColumn!;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { siteLabel } from '../lib/format';
+import { useSearchParams } from 'react-router-dom';
+import { DESIGNATIONS, siteLabel } from '../lib/format';
 import { api } from '../lib/api';
 import { invalidateLookups, useApi, useLookups, useQueryState } from '../lib/hooks';
 import { Badge, Card, ErrorBox, Icon, PageHeader, Spinner, Tabs, useToast } from '../components/ui';
@@ -44,6 +45,18 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
   const canEdit = allowed('users', 'edit');
   const [creds, setCreds] = useState<Credentials | null>(null);
 
+  const add = () => {
+    setErr('');
+    setEdit({ name: '', username: '', email: '', role: 'BARISTA', password: '', site_ids: [], active: true, employee_id: 'new', employee: {} });
+  };
+  // "Add user" on the Employee master opens this form
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (!params.has('add')) return;
+    if (canEdit) add();
+    setParams((p) => { p.delete('add'); return p; }, { replace: true });
+  }, [params, setParams, canEdit]);
+
   const resetPassword = async () => {
     if (!confirm(`Reset the password for ${edit.name || 'this user'}? They will be signed out and given a one-time password.`)) return;
     try {
@@ -65,14 +78,16 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
     setBusy(true);
     setErr('');
     try {
+      let note = 'User saved';
       const body = { ...edit, site_ids: scopeOf(edit.role) === 'SITES' ? edit.site_ids : [] };
       if (edit.id) await api(`/users/${edit.id}`, { method: 'PUT', body });
       else {
-        const r = await api<{ id: number; password?: string }>('/users', { body });
-        if (r.password) setCreds({ name: edit.name || 'the new user', login: edit.username || edit.email, password: r.password });
+        const r = await api<{ id: number; password?: string; login: string; employee_code: string | null }>('/users', { body });
+        if (r.password) setCreds({ name: edit.name || 'the new user', login: r.login, password: r.password });
+        if (r.employee_code) note = `User saved and linked to employee ${r.employee_code}`;
       }
       invalidateLookups();
-      toast('User saved');
+      toast(note);
       setEdit(null);
       reload();
       onChanged();
@@ -98,12 +113,19 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
   const sites = (lk?.sites ?? []).filter((s) => !siteFilter || `${siteLabel(s)} ${s.client_name}`.toLowerCase().includes(siteFilter.toLowerCase()));
   const editing = edit ? scopeOf(edit.role) : undefined;
   const self = edit?.id === user?.id;
+  const isNew = edit?.employee_id === 'new' && editing !== 'VENDOR';
+  const emp = edit?.employee ?? {};
+  const setEmp = (k: string, v: string) => setEdit({ ...edit, employee: { ...emp, [k]: v } });
+  // an employee has one login, so only offer people without one (and the one already linked here)
+  const linkedNow = data?.find((u) => u.id === edit?.id)?.employee_id;
+  const taken = new Set((data ?? []).map((u) => u.employee_id).filter((x) => x && x !== linkedNow));
+  const freeEmployees = (lk?.employees ?? []).filter((x) => !taken.has(x.id));
   const assignable = roles.filter((r) => r.code !== 'ADMIN' || isRole());
 
   return (
     <>
-      <Card pad={false} title="Users" actions={canEdit && <button className="btn btn-sm" onClick={() => { setErr(''); setEdit({ name: '', username: '', email: '', role: 'BARISTA', password: '', site_ids: [], active: true, employee_id: '' }); }}><Icon name="plus" size={15} /> Add user</button>}>
-        <DataTable loading={loading} rows={data} exportName="users" onRowClick={canEdit ? (u) => { setErr(''); setEdit({ ...u, name: u.account_name, username: u.username ?? '', email: u.email ?? '', password: '', employee_id: u.employee_id ?? '' }); } : undefined} columns={[
+      <Card pad={false} title="Users" actions={canEdit && <button className="btn btn-sm" onClick={add}><Icon name="plus" size={15} /> Add user</button>}>
+        <DataTable loading={loading} rows={data} exportName="users" onRowClick={canEdit ? (u) => { setErr(''); setEdit({ ...u, username: u.username ?? '', email: u.email ?? '', password: '', employee_id: u.employee_id ?? '', employee: {} }); } : undefined} columns={[
           { key: 'name', label: 'Name', primary: true },
           { key: 'login', label: 'Sign-in', value: (u) => u.username ?? u.email, render: (u) => <span>{u.username ?? u.email}{u.must_change_password && <span className="muted small"> · first sign-in pending</span>}</span> },
           { key: 'role_name', label: 'Role', render: (u) => <Badge tone="teal">{u.role_name}</Badge> },
@@ -133,18 +155,21 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
         {edit && (
           <>
             <div className="form-grid">
-              <Field label="Name" required={!edit.employee_id} hint={edit.employee_id ? 'Shown as the linked employee’s name' : undefined}><Input value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
+              <Field label="Name" required={!edit.employee_id || isNew} hint={edit.id && edit.employee_id && edit.employee_id !== 'new' ? 'Also changes the name on the employee record' : undefined}><Input value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
               <Field label="Username" hint="Letters, numbers, dot, dash or underscore"><Input autoCapitalize="none" spellCheck={false} value={edit.username} onChange={(e) => setEdit({ ...edit, username: e.target.value })} /></Field>
-              <Field label="Email" hint="Username or email is needed to sign in"><Input type="email" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></Field>
+              <Field label="Email" hint={isNew ? 'With no username or email, they sign in with their employee code' : 'Username or email is needed to sign in'}><Input type="email" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></Field>
               <Field label="Role" required hint={self ? 'You cannot change your own role' : undefined}>
                 <Select value={edit.role} disabled={self} onChange={(e) => setEdit({ ...edit, role: e.target.value })} options={assignable.map((r) => ({ value: r.code, label: r.name }))} />
               </Field>
               <Field label={edit.id ? 'New password' : 'Password'} hint={edit.id ? 'Leave blank to keep current. Prefer Reset password.' : 'Leave blank to get a one-time password'}>
                 <Input type="password" autoComplete="new-password" value={edit.password} onChange={(e) => setEdit({ ...edit, password: e.target.value })} />
               </Field>
-              <Field label="Linked employee" hint="Lets this person use My attendance">
-                <Select value={edit.employee_id} placeholder="None" onChange={(e) => setEdit({ ...edit, employee_id: e.target.value })} options={(lk?.employees ?? []).map((x) => ({ value: x.id, label: `${x.name} (${x.code})` }))} />
-              </Field>
+              {editing !== 'VENDOR' && (
+                <Field label="Employee record" hint={isNew ? 'Added to the Employee master when you save' : 'Lets this person use My attendance'}>
+                  <Select value={edit.employee_id} placeholder={edit.id ? 'None' : undefined} onChange={(e) => setEdit({ ...edit, employee_id: e.target.value })}
+                    options={[...(edit.id && linkedNow ? [] : [{ value: 'new', label: 'Create a new employee' }]), ...freeEmployees.map((x) => ({ value: x.id, label: `${x.name} (${x.code})` }))]} />
+                </Field>
+              )}
               {editing === 'REGION' && (
                 <Field label="Region" hint="Blank = all regions">
                   <Select value={edit.region_id ?? ''} placeholder="All regions" onChange={(e) => setEdit({ ...edit, region_id: e.target.value })} options={(lk?.regions ?? []).map((r) => ({ value: r.id, label: r.name }))} />
@@ -157,6 +182,20 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
               )}
               <Field label="Active"><label className="check"><input type="checkbox" checked={edit.active} disabled={self} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Can sign in</label></Field>
             </div>
+            {isNew && (
+              <div className="stack" style={{ gap: '.5rem' }}>
+                <strong>Employee details</strong>
+                <div className="form-grid">
+                  <Field label="Employee code" hint="Leave blank for the next number"><Input value={emp.code ?? ''} onChange={(e) => setEmp('code', e.target.value)} /></Field>
+                  <Field label="Designation"><Select value={emp.designation ?? ''} placeholder="Same as role" onChange={(e) => setEmp('designation', e.target.value)} options={DESIGNATIONS.map((d) => ({ value: d, label: d }))} /></Field>
+                  <Field label="Phone"><Input type="tel" value={emp.phone ?? ''} onChange={(e) => setEmp('phone', e.target.value)} /></Field>
+                  <Field label="Joining date"><Input type="date" value={emp.joining_date ?? ''} onChange={(e) => setEmp('joining_date', e.target.value)} /></Field>
+                  <Field label="Monthly salary (₹)"><Input type="number" min="0" step="any" value={emp.monthly_salary ?? ''} onChange={(e) => setEmp('monthly_salary', e.target.value)} /></Field>
+                  <Field label="Room rent allowance (₹/month)"><Input type="number" min="0" step="any" value={emp.room_rent ?? ''} onChange={(e) => setEmp('room_rent', e.target.value)} /></Field>
+                  <Field label="Reports to" hint="Their supervisor, who enters their attendance"><Select value={emp.reports_to ?? ''} placeholder="—" onChange={(e) => setEmp('reports_to', e.target.value)} options={(lk?.employees ?? []).map((x) => ({ value: x.id, label: `${x.name} (${x.code}) · ${x.designation}` }))} /></Field>
+                </div>
+              </div>
+            )}
             {editing === 'SITES' && (
               <div className="stack" style={{ gap: '.5rem' }}>
                 <div className="row gap">

@@ -33,6 +33,8 @@ interface Props {
   columns: Column[];
   fields: FieldDef[];
   canEdit: boolean;
+  /** replaces the Add button, for records that are created on another page */
+  addAction?: ReactNode;
   query?: string;
   toolbar?: ReactNode;
   newLabel?: string;
@@ -42,7 +44,7 @@ interface Props {
   version?: number;
 }
 
-export function MasterPage({ endpoint, title, columns, fields, canEdit, query = '', toolbar, newLabel = 'Add', deletable = true, version = 0 }: Props) {
+export function MasterPage({ endpoint, title, columns, fields, canEdit, addAction, query = '', toolbar, newLabel = 'Add', deletable = true, version = 0 }: Props) {
   const toast = useToast();
   const { data, loading, reload } = useApi<any[]>(`${endpoint}${query}`);
   useEffect(() => {
@@ -106,7 +108,7 @@ export function MasterPage({ endpoint, title, columns, fields, canEdit, query = 
   if (data?.some((r) => 'active' in r)) cols.push({ key: 'active', label: 'Status', render: (r) => (r.active ? <Badge tone="green">Active</Badge> : <Badge tone="gray">Inactive</Badge>) });
 
   return (
-    <Card pad={false} title={title} actions={canEdit && <button className="btn btn-sm" onClick={() => { setErr(''); setEdit(blank()); }}><Icon name="plus" size={15} /> {newLabel}</button>}>
+    <Card pad={false} title={title} actions={addAction !== undefined ? addAction : canEdit && <button className="btn btn-sm" onClick={() => { setErr(''); setEdit(blank()); }}><Icon name="plus" size={15} /> {newLabel}</button>}>
       <DataTable loading={loading} rows={data} columns={cols} exportName={title.toLowerCase().replace(/\s+/g, '-')} toolbar={toolbar}
         onRowClick={canEdit ? (r) => { setErr(''); setEdit({ ...blank(), ...Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v ?? ''])) }); } : undefined} />
       <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? `Edit ${title.replace(/s$/, '').toLowerCase()}` : `${newLabel}`}

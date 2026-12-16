@@ -1,9 +1,10 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useLookups, useQueryState, useApi } from '../lib/hooks';
 import { CredentialsModal, type Credentials } from '../components/Credentials';
 import { api } from '../lib/api';
 import { DESIGNATIONS, fmtDate, money, siteLabel } from '../lib/format';
-import { Badge, Card, PageHeader, Tabs, useToast } from '../components/ui';
+import { Badge, Card, Icon, PageHeader, Tabs, useToast } from '../components/ui';
 import { ImportExport } from '../components/ImportExport';
 import { MasterPage } from '../components/MasterPage';
 import { DataTable } from '../components/DataTable';
@@ -66,7 +67,8 @@ export function EmployeeMaster() {
 
   return (
     <>
-    <MasterPage endpoint="/employees" title="Employees" canEdit={allowed('employees', 'edit')} newLabel="Add employee" version={version}
+    <MasterPage endpoint="/employees" title="Employees" canEdit={allowed('employees', 'edit')} version={version}
+      addAction={canCreateLogin ? <Link className="btn btn-sm" to="/masters/users?add=1"><Icon name="plus" size={15} /> Add user</Link> : null}
       columns={[
         { key: 'name', label: 'Employee', primary: true, render: (r) => <span>{r.name} <span className="muted small">{r.code}</span></span> },
         { key: 'designation', label: 'Designation' }, { key: 'phone', label: 'Phone' },
@@ -80,7 +82,7 @@ export function EmployeeMaster() {
       ]}
       fields={[
         { key: 'code', label: 'Employee code', required: true }, { key: 'name', label: 'Name', required: true },
-        { key: 'designation', label: 'Designation', type: 'select', defaultValue: 'Barista', options: DESIGNATIONS.map((d) => ({ value: d, label: d })) },
+        { key: 'designation', label: 'Designation', type: 'select', defaultValue: 'Barista', options: [...new Set([...DESIGNATIONS, ...(lk?.employees ?? []).map((e) => e.designation)])].map((d) => ({ value: d, label: d })) },
         { key: 'phone', label: 'Phone' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'joining_date', label: 'Joining date', type: 'date' },
         { key: 'monthly_salary', label: 'Monthly salary (₹)', type: 'number' }, { key: 'room_rent', label: 'Room rent allowance (₹/month)', type: 'number', defaultValue: 0 },
         { key: 'reports_to', label: 'Reports to', type: 'select', options: (lk?.employees ?? []).map((e) => ({ value: e.id, label: `${e.name} (${e.code}) · ${e.designation}` })), hint: 'Their supervisor, who enters their attendance' }, { key: 'active', label: 'Active', type: 'checkbox', hint: 'Making an employee inactive also blocks their login' },

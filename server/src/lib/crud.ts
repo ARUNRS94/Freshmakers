@@ -22,6 +22,8 @@ export interface CrudConfig {
   siteColumn?: string;
   /** extra checks before a create, update or delete; throw to refuse */
   guard?: (req: Request, body: any, id?: string) => Promise<void>;
+  /** when set, new records are refused with this message because they are made elsewhere */
+  noCreate?: string;
   /** saves linked records (such as a vendor's products) in the same transaction */
   saved?: (c: PoolClient, id: number, body: any) => Promise<void>;
 }
@@ -68,6 +70,7 @@ export function crudRouter(cfg: CrudConfig) {
   };
 
   r.post('/', need(cfg.module), async (req, res) => {
+    if (cfg.noCreate) throw bad(cfg.noCreate);
     await cfg.guard?.(req, req.body);
     const { cols, vals } = pick(req.body, false);
     const row = await tx(async (c) => {

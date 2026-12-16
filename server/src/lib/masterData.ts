@@ -52,6 +52,8 @@ export interface MasterDef {
   pk?: string[];
   /** column holding the site, so site-scoped users only see and import their own sites */
   siteColumn?: string;
+  /** when set, an import only updates existing records, and this says where new ones are made */
+  noCreate?: string;
   /** extra per-row check run inside the import transaction; returns a problem or nothing */
   check?: (values: Record<string, unknown>, found: Record<string, any> | undefined, db: PoolClient) => Promise<string | undefined>;
 }
@@ -74,6 +76,8 @@ export async function looksLikeMilk(db: PoolClient | undefined, name: unknown, u
   return !!(await one(`SELECT 1 FROM item_categories WHERE id=$1 AND route='DIRECT'`, [categoryId], db));
 }
 export const isLitre = (uom: unknown) => /^(l|lt|ltr|ltrs|litre|litres|liter|liters)$/i.test(String(uom ?? ''));
+
+export const ADD_STAFF_IN_USERS = 'New staff are added under Users, roles & access, which creates their employee record';
 
 /** The list offered on the employee form */
 const DESIGNATIONS = ['Ops Head', 'SCM Manager', 'Supervisor', 'Site Manager', 'Warehouse Executive', 'Senior Barista', 'Barista', 'Barista (Reliever)', 'Helper'];
@@ -251,9 +255,10 @@ export const MASTERS: MasterDef[] = [
   },
   {
     key: 'employees', label: 'Employees', table: 'employees', manage: '/masters/employees',
-    module: 'employees', needs: [],
+    module: 'employees', needs: [], noCreate: ADD_STAFF_IN_USERS,
+    note: 'Updates existing employees only. Add new staff under Users, roles & access',
     fields: [
-      { column: 'code', label: 'Employee Code', key: true, required: true, example: ['EMP9000', 'EMP9001'] },
+      { column: 'code', label: 'Employee Code', key: true, required: true, note: 'An existing employee', example: ['EMP9000', 'EMP9001'] },
       { column: 'name', label: 'Name', required: true, example: ['Sunita Verma', 'Anil Kumar'] },
       { column: 'designation', label: 'Designation', suggest: DESIGNATIONS, example: ['Supervisor', 'Barista'] },
       { column: 'phone', label: 'Phone', example: ['9810067891', '9810067890'] },
@@ -261,7 +266,7 @@ export const MASTERS: MasterDef[] = [
       { column: 'joining_date', label: 'Joining Date', type: 'date', example: '15-06-2026' },
       { column: 'monthly_salary', label: 'Monthly Salary', type: 'number', example: ['32000', '18000'] },
       { column: 'room_rent', label: 'Room Rent', type: 'number', example: ['0', '3000'] },
-      { column: 'reports_to', label: 'Reports To', ref: EMPLOYEE, note: 'In the same file, list the supervisor first', example: ['', 'EMP9000'] },
+      { column: 'reports_to', label: 'Reports To', ref: EMPLOYEE, note: 'Employee code of their supervisor', example: ['', 'EMP9000'] },
       ACTIVE,
     ],
   },

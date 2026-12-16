@@ -6,7 +6,7 @@ import { crudRouter } from '../lib/crud.js';
 import { canAccessSite, need, type AuthUser } from '../lib/auth.js';
 import { q, one, tx } from '../lib/db.js';
 import { bad, forbidden, notFound, num, str } from '../lib/http.js';
-import { isLitre, looksLikeMilk } from '../lib/masterData.js';
+import { ADD_STAFF_IN_USERS, isLitre, looksLikeMilk } from '../lib/masterData.js';
 
 /** People limited to a region or to sites can only change sites inside it (an Ops Head cannot edit another region) */
 async function siteGuard(req: Request, body: any, id?: string) {
@@ -151,7 +151,7 @@ r.use('/employees', crudRouter({
              FROM deployments d JOIN sites s ON s.id=d.site_id
              WHERE d.employee_id=t.id AND d.from_date<=CURRENT_DATE AND (d.to_date IS NULL OR d.to_date>=CURRENT_DATE)) d ON TRUE`,
   search: ['t.name', 't.code', 't.phone', 'd.site_names'], filters: { designation: 't.designation' },
-  orderBy: 't.name', module: 'employees',
+  orderBy: 't.name', module: 'employees', noCreate: ADD_STAFF_IN_USERS,
 }));
 
 /** Deploy one employee to several sites at once (a supervisor covering many sites); one deployment row per site */
@@ -251,19 +251,64 @@ async function guardAdmin(by: AuthUser, id: number | null, role?: string) {
   if (role === 'ADMIN' || target?.role === 'ADMIN') throw forbidden('Only an admin can manage admin accounts');
 }
 
+const ROLE_FOR_DESIGNATION: Record<string, string> = {
+  'Site Manager': 'MANAGER', Supervisor: 'SUPERVISOR', 'Ops Head': 'OPS_HEAD', 'SCM Manager': 'SCM', 'Warehouse Executive': 'WAREHOUSE_EXEC', Barista: 'BARISTA',
+};
+
+/** The employee record that goes with a new login. A blank code takes the next EMP number, a blank designation follows the role. */
+async function createEmployee(c: PoolClient, name: string, role: string, email: string | null | undefined, e: any) {
+  await c.query(`SELECT pg_advisory_xact_lock(hashtext('employee_code'))`); // two people adding staff at once must not get the same number
+  let code = str(e?.code);
+  if (code) {
+    if (await one('SELECT 1 FROM employees WHERE lower(code)=lower($1)', [code], c)) throw bad(`Employee code ${code} is already used`);
+  } else {
+    const last = await one<{ digits: string }>(
+      `SELECT substring(code FROM 4) digits FROM employees WHERE code ~ '^EMP[0-9]{1,9}$' ORDER BY substring(code FROM 4)::int DESC LIMIT 1`, [], c);
+    code = 'EMP' + String(Number(last?.digits ?? 0) + 1).padStart(last?.digits.length ?? 3, '0');
+  }
+  const designation = str(e?.designation) ?? Object.keys(ROLE_FOR_DESIGNATION).find((d) => ROLE_FOR_DESIGNATION[d] === role)
+    ?? (await one<{ name: string }>('SELECT name FROM roles WHERE code=$1', [role], c))?.name ?? 'Barista';
+  return (await one<{ id: number; code: string }>(
+    `INSERT INTO employees(code, name, designation, phone, email, joining_date, monthly_salary, room_rent, reports_to)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, code`,
+    [code, name, designation, str(e?.phone) ?? null, email ?? null, e?.joining_date || null, num(e?.monthly_salary) ?? null, num(e?.room_rent) ?? 0, num(e?.reports_to) ?? null], c))!;
+}
+
 async function saveUser(id: number | null, b: any, by: AuthUser) {
   await guardAdmin(by, id, b.role);
   if (id === by.id && (b.active === false || (b.role !== undefined && b.role !== by.role))) throw bad('You cannot disable your own account or change your own role');
   const email = b.email === undefined ? undefined : str(b.email)?.toLowerCase() ?? null;
-  const username = b.username === undefined ? undefined : str(b.username)?.toLowerCase() ?? null;
+  let username = b.username === undefined ? undefined : str(b.username)?.toLowerCase() ?? null;
   if (username && !USERNAME.test(username)) throw bad('Username can use letters, numbers, dot, dash and underscore (3 to 40 characters)');
   if (email && !/^[^@\s]+@[^@\s]+$/.test(email)) throw bad('Enter a valid email address');
-  if (email === null && username === null) throw bad('Give the user a username or an email to sign in with');
-  const employeeId = b.employee_id === undefined ? undefined : num(b.employee_id) ?? null;
+  const before = id ? await one<{ role: string; employee_id: number | null }>('SELECT role, employee_id FROM users WHERE id=$1', [id]) : undefined;
+  if (id && !before) throw notFound('User');
+  // everyone who signs in is staff with an employee record, except vendors
+  const role = b.role ?? before?.role;
+  const addEmployee = role !== 'VENDOR' && (b.employee_id === 'new' || (!id && !num(b.employee_id)));
+  if (email === null && username === null && !addEmployee) throw bad('Give the user a username or an email to sign in with');
+  let employeeId = b.employee_id === undefined ? undefined : b.employee_id === 'new' ? null : num(b.employee_id) ?? null;
   let name = str(b.name);
   if (!name && employeeId) name = (await one<{ name: string }>('SELECT name FROM employees WHERE id=$1', [employeeId]))?.name;
+  if (employeeId) {
+    const taken = await one<{ login: string }>('SELECT COALESCE(username, email) login FROM users WHERE employee_id=$1 AND id IS DISTINCT FROM $2', [employeeId, id]);
+    if (taken) throw bad(`That employee already has a login: ${taken.login}`);
+  }
   return tx(async (c) => {
     let userId = id;
+    if (addEmployee) {
+      if (!name || !role) throw bad('Name and role are required');
+      const e = await createEmployee(c, name, role, email, b.employee);
+      employeeId = e.id;
+      // staff without an email sign in with their employee code
+      if (!email && !username) {
+        username = e.code.toLowerCase().replace(/[^a-z0-9._-]/g, '');
+        if (username.length < 3 || (await one('SELECT 1 FROM users WHERE lower(username)=$1', [username], c))) username = `emp-${e.id}`;
+      }
+    } else if (str(b.name) && before?.employee_id && (employeeId === undefined || employeeId === before.employee_id)) {
+      // one person, one name: renaming the login renames the employee
+      await c.query('UPDATE employees SET name=$2 WHERE id=$1 AND name<>$2', [before.employee_id, name]);
+    }
     const fields: Record<string, unknown> = {
       name, email, username, role: b.role, region_id: b.region_id || null,
       vendor_id: b.vendor_id || null, employee_id: employeeId, active: id ? (b.active === undefined ? undefined : !!b.active) : b.active ?? true,
@@ -303,7 +348,9 @@ r.post('/users', need('users'), async (req, res) => {
   // leave the password blank to get a one-time password to hand over
   const password = req.body.password ? undefined : tempPassword();
   const id = await saveUser(null, { ...req.body, password: req.body.password || password }, req.user);
-  res.status(201).json({ id, password });
+  const made = await one<{ login: string; employee_code: string | null }>(
+    'SELECT COALESCE(u.username, u.email) login, e.code employee_code FROM users u LEFT JOIN employees e ON e.id=u.employee_id WHERE u.id=$1', [id]);
+  res.status(201).json({ id, password, ...made });
 });
 r.put('/users/:id', need('users'), async (req, res) => res.json({ id: await saveUser(Number(req.params.id), req.body, req.user) }));
 
@@ -318,10 +365,6 @@ r.post('/users/:id/reset-password', need('users'), async (req, res) => {
     [id, await bcrypt.hash(password, 10)]);
   res.json({ login: target.username ?? target.email, password });
 });
-
-const ROLE_FOR_DESIGNATION: Record<string, string> = {
-  'Site Manager': 'MANAGER', Supervisor: 'SUPERVISOR', 'Ops Head': 'OPS_HEAD', 'SCM Manager': 'SCM', 'Warehouse Executive': 'WAREHOUSE_EXEC',
-};
 
 /** One step from an employee record to a working login: username = employee code, one-time password */
 r.post('/employees/:id/login', need('users'), async (req, res) => {

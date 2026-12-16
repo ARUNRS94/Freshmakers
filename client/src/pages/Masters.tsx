@@ -245,7 +245,7 @@ export default function Masters() {
     case 'employees':
       return (
         <>
-          <PageHeader actions={io} title="Employee master" subtitle="Staff records. Deployments are under People → Staff & deployment." />
+          <PageHeader actions={io} title="Employee master" subtitle="Staff are added under Users, roles & access; edit their details here. Deployments are under People → Staff & deployment." />
           <EmployeeMaster />
         </>
       );
