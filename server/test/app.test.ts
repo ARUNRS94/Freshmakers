@@ -194,6 +194,18 @@ test('the dashboard adds up indents and GRNs', async () => {
   assert.equal(Math.round(c.indent.value - a.indent.value), 4 * 56);
   assert.equal(c.open.n, a.open.n, 'delivered short by the vendor counts as done');
   assert.equal((await dash('&category=SUPPLY')).open.n >= 0, true);
+
+  // the milk CSV names the site, vendor and documents on every line, and adds up to the same litres
+  for (const key of ['milk_consumption', 'milk_indents', 'milk_purchases', 'milk_stock', 'milk_payables', 'milk_payments']) {
+    const [full, byDay] = await Promise.all([`detail=true`, 'group_by=d'].map((x) => call(`/reports/${key}?${x}`)));
+    assert.equal(full.status, 200, key);
+    for (const col of ['site', 'site_code', 'vendor', 'client']) assert.ok(full.data.group_by.includes(col), `${key} ${col}`);
+    const m = full.data.measures.find((x: string) => /^(litres|amount)/.test(x));
+    const sum = (r: any) => Math.round(r.data.rows.reduce((t: number, x: any) => t + Number(x[m] ?? 0), 0));
+    assert.equal(sum(full), sum(byDay), key);
+  }
+  const line = (await call('/reports/milk_indents?detail=true')).data.rows.find((x: any) => x.indent_no === ind.indent_no);
+  assert.deepEqual([line.site, line.vendor, line.grn_no.startsWith('SGRN'), Number(line.litres_delivered), Number(line.purchase_value)], [site.name, vendor.name, true, 3, 168]);
 });
 
 test('adding a user also adds the linked employee, and that is the only way to add one', async () => {
