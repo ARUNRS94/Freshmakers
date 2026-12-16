@@ -7,7 +7,12 @@ export interface PdfColumn {
   nowrap?: boolean;
   /** Fixed width in mm (compact documents) */
   width?: number;
+  /** Quantities such as "5 L 500 ml": litres line up under litres and ml under ml (compact documents) */
+  litres?: boolean;
 }
+
+/** A list holds one line per product; line 2 of one cell sits beside line 2 of the next (compact documents) */
+export type PdfCell = string | number | string[];
 
 export interface PdfDoc {
   title: string;
@@ -17,15 +22,17 @@ export interface PdfDoc {
   parties: { label: string; lines: (string | null | undefined | false)[] }[];
   meta?: [string, string | null | undefined][];
   columns: PdfColumn[];
-  rows: (string | number)[][];
+  rows: PdfCell[][];
   totals?: [string, string][];
   notes?: string | null;
   signatures?: string[];
   filename: string;
-  /** Small type and tight rows, for lists that can run long. A row whose first cell is blank continues the row above. */
+  /** Small type and tight rows, for lists that can run long */
   compact?: boolean;
   /** Compact documents: rows under a heading that is repeated on every page they run to; used in place of `rows` */
-  sections?: { title: string; note?: string; rows: (string | number)[][] }[];
+  sections?: { title: string; note?: string; rows: PdfCell[][] }[];
+  /** Compact documents: heading over `totals`, which sit under the last three columns */
+  totalsTitle?: string;
 }
 
 // standard PDF fonts have no rupee sign, so amounts are written "Rs."
@@ -76,59 +83,95 @@ function compactBody(doc: Doc, autoTable: typeof import('jspdf-autotable').defau
   doc.text(`${d.number}   |   ${d.date}`, W - M, 15, { align: 'right' });
   doc.setDrawColor(200).line(M, 19, W - M, 19);
 
-  // who and when, on as few lines as possible
+  // who and when, side by side and on as few lines as possible
   const facts = [...d.parties.map((p) => [p.label, p.lines.filter(Boolean).join(', ')]), ...(d.meta ?? [])].filter(([, v]) => v) as [string, string][];
-  autoTable(doc, {
-    startY: 20, theme: 'plain', margin: { left: M, right: M }, styles: { fontSize: 8, cellPadding: { top: 0.7, bottom: 0.7, left: 0, right: 3 } },
-    body: [facts.map(([k, v]) => `${k}: ${v}`)],
-    didParseCell: (h) => { if (h.column.index === 0) h.cell.styles.fontStyle = 'bold'; },
-  });
+  let x = M, y = 23;
+  doc.setFontSize(8);
+  for (const [k, v] of facts) {
+    const label = `${k}: `;
+    doc.setFont('helvetica', 'normal');
+    const lw = doc.getTextWidth(label);
+    doc.setFont('helvetica', 'bold');
+    const lines: string[] = doc.splitTextToSize(v, W - 2 * M - lw);
+    const vw = Math.max(...lines.map((t) => doc.getTextWidth(t)));
+    if (x > M && x + lw + vw > W - M) { x = M; y += 4; }
+    doc.setFont('helvetica', 'normal').setTextColor(110).text(label, x, y);
+    doc.setFont('helvetica', 'bold').setTextColor(0).text(lines, x + lw, y);
+    if (lines.length > 1) { x = M; y += 4 * lines.length; } else x += lw + vw + 8;
+  }
+  if (x === M) y -= 4;
 
+  const SIZE = 7.5, PAD = 0.75, SIDE = 1.2;
+  const LINE = (SIZE / doc.internal.scaleFactor) * 1.15;
+  const n = d.columns.length;
+  const asLines = (v: PdfCell) => (Array.isArray(v) ? v : String(v ?? '').split('\n'));
   const sections: NonNullable<PdfDoc['sections']> = d.sections ?? [{ title: '', rows: d.rows }];
+  // room for the ml only when something on the list has any
+  const anyMl = [...sections.flatMap((sec) => sec.rows.flatMap((r) => r.filter((_, i) => d.columns[i].litres).flatMap(asLines))), ...(d.totals ?? []).map((t) => t[1])].some((t) => / ml$/.test(t));
+  doc.setFont('helvetica', 'bold').setFontSize(SIZE);
+  const mlRoom = anyMl ? doc.getTextWidth(' 888 ml') : 0;
+
+  /** A product name too long for its column takes two lines, so the quantities beside it skip one too */
+  const fit = (row: PdfCell[]): string[][] => {
+    doc.setFont('helvetica', 'normal').setFontSize(SIZE);
+    const cells = row.map(asLines);
+    const listed = row.map((v, i) => (Array.isArray(v) ? i : -1)).filter((i) => i >= 0);
+    const wrapped = cells.map((c, i) => c.map((t) => (listed.includes(i) && d.columns[i].width ? (doc.splitTextToSize(t, d.columns[i].width - 2 * SIDE - 0.1) as string[]) : [t])));
+    const count = Math.max(0, ...listed.map((i) => cells[i].length));
+    const tall = Array.from({ length: count }, (_, k) => Math.max(...listed.map((i) => wrapped[i][k]?.length ?? 1)));
+    return cells.map((c, i) => (listed.includes(i) ? tall.flatMap((h, k) => Array.from({ length: h }, (_, j) => wrapped[i][k]?.[j] ?? '')) : c));
+  };
+  const drawLitres = (cell: { x: number; y: number; width: number }, lines: string[], bold = false) => {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(SIZE).setTextColor(0);
+    const right = cell.x + cell.width - SIDE;
+    lines.forEach((t, k) => {
+      const [, l, ml] = /^(.*? L)?\s*(\d+ ml)?$/.exec(t) ?? [null, t, undefined];
+      const base = cell.y + PAD + (SIZE / doc.internal.scaleFactor) * 0.85 + k * LINE;
+      if (l) doc.text(l, right - mlRoom, base, { align: 'right' });
+      if (ml) doc.text(ml, right, base, { align: 'right' });
+    });
+  };
+  // every width is fixed, so the totals table has the same column edges as the list
+  const open = d.columns.filter((c) => !c.width).length;
+  const spare = (W - 2 * M - d.columns.reduce((t, c) => t + (c.width ?? 0), 0)) / (open || 1);
+  const table = {
+    margin: { left: M, right: M, top: 8, bottom: 14 }, theme: 'plain' as const, rowPageBreak: 'avoid' as const,
+    styles: { fontSize: SIZE, cellPadding: { top: PAD, bottom: PAD, left: SIDE, right: SIDE }, lineColor: 205, textColor: 0 },
+    columnStyles: Object.fromEntries(d.columns.map((c, i) => [i, { halign: c.align ?? ('left' as const), cellWidth: c.width ?? spare }])),
+  };
+  const band = { fillColor: [240, 230, 226] as [number, number, number], textColor: BRAND, fontSize: 8.5, fontStyle: 'bold' as const, halign: 'left' as const };
+
   sections.forEach((sec, at) => {
-    const rows = sec.rows;
-    const startsGroup = (i: number) => i >= rows.length || rows[i][0] !== '';
-    let page = 0;
-    let firstOnPage = -1;
+    const rows = sec.rows.map(fit);
     autoTable(doc, {
-      startY: endOfTable() + (at ? 2.5 : 1), margin: { left: M, right: M, top: 8, bottom: 14 }, theme: 'plain',
+      ...table, startY: at ? endOfTable() + 2.5 : y + 2,
       head: [
-        ...(sec.title ? [[{ content: `${sec.title}${sec.note ? `   (${sec.note})` : ''}`, colSpan: d.columns.length,
-          styles: { fillColor: [240, 230, 226] as [number, number, number], textColor: BRAND, fontSize: 8.5, halign: 'left' as const } }]] : []),
-        d.columns.map((c) => c.header),
+        ...(sec.title ? [[{ content: `${sec.title}${sec.note ? `   (${sec.note})` : ''}`, colSpan: n, styles: band }]] : []),
+        d.columns.map((c) => ({ content: c.header, styles: { halign: c.align ?? ('left' as const) } })),
       ],
-      body: rows.map((r) => r.map((v) => String(v ?? ''))),
-      headStyles: { fillColor: BRAND, textColor: 255, fontSize: 7.5 },
-      styles: { fontSize: 7.5, cellPadding: { top: 0.75, bottom: 0.75, left: 1.2, right: 1.2 }, lineColor: 205 },
-      rowPageBreak: 'avoid',
-      columnStyles: Object.fromEntries(d.columns.map((c, i) => [i, { halign: c.align ?? 'left', ...(c.width ? { cellWidth: c.width } : {}) }])),
-      didParseCell: (h) => {
-        if (h.section === 'head') { if (h.cell.colSpan === 1) h.cell.styles.halign = d.columns[h.column.index]?.align ?? 'left'; }
-        // a line only between entries, not between the items of one entry
-        else h.cell.styles.lineWidth = { bottom: startsGroup(h.row.index + 1) ? 0.15 : 0 };
-      },
-      didDrawCell: (h) => {
-        if (h.section !== 'body') return;
-        if (h.pageNumber !== page) { page = h.pageNumber; firstOnPage = h.row.index; }
-        // an entry split over two pages says again what it belongs to
-        const c = h.column.index;
-        if (h.row.index !== firstOnPage || startsGroup(firstOnPage) || d.columns[c].align === 'right' || rows[firstOnPage][c] !== '') return;
-        let i = firstOnPage;
-        while (!startsGroup(i)) i--;
-        doc.text(doc.splitTextToSize(String(rows[i][c] ?? ''), h.cell.width - 2.4)[0] ?? '', h.cell.x + 1.2, h.cell.y + 3.3);
-      },
+      body: rows.map((r) => r.map((c, i) => (d.columns[i].litres ? c.map(() => ' ') : c).join('\n'))),
+      headStyles: { fillColor: BRAND, textColor: 255, fontSize: SIZE },
+      bodyStyles: { lineWidth: { bottom: 0.15 } },
+      didDrawCell: (h) => { if (h.section === 'body' && d.columns[h.column.index].litres) drawLitres(h.cell, rows[h.row.index][h.column.index]); },
     });
   });
 
-  if (d.totals?.length) {
-    const last = d.totals[d.totals.length - 1];
+  // totals use the same columns as the list: the name under the product, the quantity under the total
+  const totals = d.totals ?? [];
+  if (totals.length) {
+    const lead = n - 3;
     autoTable(doc, {
-      startY: endOfTable() + 1.5, theme: 'plain', margin: { left: M, right: M, bottom: 14 }, pageBreak: 'avoid',
-      styles: { fontSize: 8, cellPadding: { top: 0.6, bottom: 0.6, left: 1.2, right: 1.2 }, halign: 'right' },
-      // two to a line, then the grand total
-      body: [...chunk(d.totals.slice(0, -1).flat(), 4).map((r) => (r.length < 4 ? ['', '', ...r] : r)), ['', '', ...last]],
-      columnStyles: { 1: { fontStyle: 'bold', cellWidth: 24 }, 3: { fontStyle: 'bold', cellWidth: 24 } },
-      didParseCell: (h) => { if (h.row.index === h.table.body.length - 1) h.cell.styles.fontStyle = 'bold'; },
+      ...table, startY: endOfTable() + 2.5, pageBreak: 'avoid',
+      head: d.totalsTitle && totals.length > 1 ? [[{ content: '', colSpan: lead }, { content: d.totalsTitle, colSpan: 3, styles: band }]] : [],
+      body: totals.map(([name]) => [...Array(lead).fill(''), { content: name, colSpan: 2 }, ' ']),
+      didParseCell: (h) => {
+        if (h.section !== 'body' || h.column.index < lead) return;
+        const last = h.row.index === totals.length - 1;
+        h.cell.styles.halign = 'left';
+        h.cell.styles.lineWidth = last ? { top: 0.3 } : { bottom: 0.15 };
+        if (last) { h.cell.styles.fontStyle = 'bold'; h.cell.styles.lineColor = BRAND; }
+      },
+      didDrawCell: (h) => { if (h.section === 'body' && h.column.index === n - 1) drawLitres(h.cell, [totals[h.row.index][1]], h.row.index === totals.length - 1); },
     });
   }
   return endOfTable() + 2;

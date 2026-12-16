@@ -96,11 +96,10 @@ export function milkListPdf(list: any[]) {
   const oneVendor = rows[0].vendor_name && rows.every((r) => r.vendor_name === rows[0].vendor_name) ? rows[0] : null;
   const litresOf = (rs: any[]) => litres(rs.reduce((a, r) => a + Number(r.total_qty ?? 0), 0));
   // one line per milk, so each quantity sits beside its own milk
-  const linesFor = (rs: any[]) => rs.flatMap((r, i) => {
+  const linesFor = (rs: any[]) => rs.map((r, i) => {
     const ls = (r.lines ?? []).filter((l: any) => Number(l.qty) > 0);
-    const head = [i + 1, ...(days.length > 1 ? [fmtDate(r.required_date)] : []), r.indent_no, siteText(r) + (r.notes ? `\nNote: ${r.notes}` : '')];
-    return (ls.length ? ls : [{ item_name: 'None', qty: 0 }]).map((l: any, k: number) =>
-      [...(k ? head.map(() => '') : head), l.item_name, litres(l.qty), k ? '' : litres(r.total_qty)]);
+    return [i + 1, ...(days.length > 1 ? [fmtDate(r.required_date)] : []), r.indent_no, siteText(r) + (r.notes ? `\nNote: ${r.notes}` : ''),
+      ls.length ? ls.map((l: any) => String(l.item_name)) : ['None'], ls.length ? ls.map((l: any) => litres(l.qty)) : ['0 L'], litres(r.total_qty)];
   });
   const dayText = days.length === 1 ? fmtDate(days[0]) : `${fmtDate(days[0])} to ${fmtDate(days[days.length - 1])}`;
   const no = rows.length === 1 ? rows[0].indent_no : `MILK-LIST-${days[0]}`;
@@ -113,7 +112,7 @@ export function milkListPdf(list: any[]) {
     ],
     meta: [['Approved by', uniq((r) => r.approved_by_name).join(', ')]],
     columns: [{ header: '#', width: 7 }, ...(days.length > 1 ? [{ header: 'Needed on', width: 17 }] : []), { header: 'Indent', width: 25 }, { header: 'Site' },
-      { header: 'Milk', width: 55 }, { header: 'Quantity', align: 'right' as const, width: 19 }, { header: 'Total', align: 'right' as const, width: 19 }],
+      { header: 'Milk', width: 54 }, { header: 'Quantity', align: 'right' as const, width: 21, litres: true }, { header: 'Total', align: 'right' as const, width: 21, litres: true }],
     rows: oneVendor ? linesFor(rows) : [],
     sections: oneVendor ? undefined : [...new Set(rows.map((r) => r.vendor_name ?? ''))].sort((x, y) => Number(!x) - Number(!y) || x.localeCompare(y)).map((v) => {
       const rs = rows.filter((r) => (r.vendor_name ?? '') === v);
@@ -122,7 +121,7 @@ export function milkListPdf(list: any[]) {
     }),
     // a single indent already shows each milk once
     totals: [...milkTotals(rows).filter(([, v]) => v > 0 && rows.length > 1).map(([name, v]): [string, string] => [name, litres(v)]), ['Total milk', litresOf(rows)]],
-    signatures: ['Prepared by', 'Approved by (Ops Head)', 'Received by (vendor)'], compact: true, filename: `${no}.pdf`,
+    totalsTitle: 'Total by milk', signatures: ['Prepared by', 'Approved by (Ops Head)', 'Received by (vendor)'], compact: true, filename: `${no}.pdf`,
   });
 }
 
