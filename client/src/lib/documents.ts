@@ -79,7 +79,8 @@ function siteText(r: any) {
   return [r.site_code, r.site_name, !plain(r.site_name).includes(plain(r.client_name)) && r.client_name].filter(Boolean).join(' - ');
 }
 
-/** Approved milk indents as one compact list: a row per site, with the litres of each milk added up at the end */
+/** Approved milk indents as one compact list: a row per site, with the litres of each milk added up at the end.
+ *  Once a GRN is in, what was ordered is shown beside what was received. */
 export function milkListPdf(list: any[]) {
   // the vendor on the indent, else the one who delivered, else whoever is mapped to the site
   const withVendor = list.map((r) => {
@@ -95,13 +96,19 @@ export function milkListPdf(list: any[]) {
   // one vendor for everything goes at the top; otherwise the sites are listed under their vendors
   const oneVendor = rows[0].vendor_name && rows.every((r) => r.vendor_name === rows[0].vendor_name) ? rows[0] : null;
   const litresOf = (rs: any[]) => litres(rs.reduce((a, r) => a + Number(r.total_qty ?? 0), 0));
+  const gotAny = (r: any) => (r.lines ?? []).some((l: any) => Number(l.qty_fulfilled) > 0);
+  const received = rows.some(gotAny);
+  const gotOf = (rs: any[]) => litres(milkTotals(rs, 'qty_fulfilled').reduce((a, [, v]) => a + v, 0));
   // one line per milk, so each quantity sits beside its own milk
   const linesFor = (rs: any[]) => rs.map((r, i) => {
-    const ls = (r.lines ?? []).filter((l: any) => Number(l.qty) > 0);
+    const ls = (r.lines ?? []).filter((l: any) => Number(l.qty) > 0 || Number(l.qty_fulfilled) > 0);
     return [i + 1, ...(days.length > 1 ? [fmtDate(r.required_date)] : []), r.indent_no, siteText(r) + (r.notes ? `\nNote: ${r.notes}` : ''),
-      ls.length ? ls.map((l: any) => String(l.item_name)) : ['None'], ls.length ? ls.map((l: any) => litres(l.qty)) : ['0 L'], litres(r.total_qty)];
+      ls.length ? ls.map((l: any) => String(l.item_name)) : ['None'], ls.length ? ls.map((l: any) => litres(l.qty)) : ['0 L'],
+      // a dash until the GRN is in
+      received ? (gotAny(r) ? ls.map((l: any) => litres(l.qty_fulfilled)) : ['-']) : litres(r.total_qty)];
   });
   const dayText = days.length === 1 ? fmtDate(days[0]) : `${fmtDate(days[0])} to ${fmtDate(days[days.length - 1])}`;
+  const got = new Map(milkTotals(rows, 'qty_fulfilled'));
   const no = rows.length === 1 ? rows[0].indent_no : `MILK-LIST-${days[0]}`;
   return downloadPdf({
     title: rows.length === 1 ? 'MILK INDENT' : 'MILK INDENT LIST', number: no, date: fmtDate(new Date().toLocaleDateString('en-CA')),
@@ -112,15 +119,16 @@ export function milkListPdf(list: any[]) {
     ],
     meta: [['Approved by', uniq((r) => r.approved_by_name).join(', ')]],
     columns: [{ header: '#', width: 7 }, ...(days.length > 1 ? [{ header: 'Needed on', width: 17 }] : []), { header: 'Indent', width: 25 }, { header: 'Site' },
-      { header: 'Milk', width: 54 }, { header: 'Quantity', align: 'right' as const, width: 21, litres: true }, { header: 'Total', align: 'right' as const, width: 21, litres: true }],
+      { header: 'Milk', width: 54 }, { header: received ? 'Ordered' : 'Quantity', align: 'right' as const, width: 21, litres: true }, { header: received ? 'Received' : 'Total', align: 'right' as const, width: 21, litres: true }],
     rows: oneVendor ? linesFor(rows) : [],
     sections: oneVendor ? undefined : [...new Set(rows.map((r) => r.vendor_name ?? ''))].sort((x, y) => Number(!x) - Number(!y) || x.localeCompare(y)).map((v) => {
       const rs = rows.filter((r) => (r.vendor_name ?? '') === v);
       const sites = new Set(rs.map((r) => r.site_id)).size;
-      return { title: v ? `Vendor: ${v}` : 'Vendor: not mapped', note: `${sites} ${sites === 1 ? 'site' : 'sites'}, ${litresOf(rs)}`, rows: linesFor(rs) };
+      return { title: v ? `Vendor: ${v}` : 'Vendor: not mapped', note: `${sites} ${sites === 1 ? 'site' : 'sites'}, ${received ? `ordered ${litresOf(rs)}, received ${gotOf(rs)}` : litresOf(rs)}`, rows: linesFor(rs) };
     }),
     // a single indent already shows each milk once
-    totals: [...milkTotals(rows).filter(([, v]) => v > 0 && rows.length > 1).map(([name, v]): [string, string] => [name, litres(v)]), ['Total milk', litresOf(rows)]],
+    totals: [...milkTotals(rows).filter(([name, v]) => rows.length > 1 && (v > 0 || got.get(name)! > 0)).map(([name, v]) => [name, litres(v), ...(received ? [litres(got.get(name))] : [])]),
+      ['Total milk', litresOf(rows), ...(received ? [gotOf(rows)] : [])]],
     totalsTitle: 'Total by milk', signatures: ['Prepared by', 'Approved by (Ops Head)', 'Received by (vendor)'], compact: true, filename: `${no}.pdf`,
   });
 }

@@ -1,6 +1,7 @@
 import { Router, type Request } from 'express';
 import { q, one, Where } from '../lib/db.js';
 import { canSeeIndent, hasAccess, indentKinds, siteFilters } from '../lib/auth.js';
+import { WAITING } from '../lib/stock.js';
 import { bad, date, forbidden, num, today, addDays } from '../lib/http.js';
 
 const r = Router();
@@ -15,127 +16,62 @@ function range(req: Request) {
 /* ================================================================ DASHBOARD */
 r.get('/dashboard', async (req, res) => {
   const { from, to } = range(req);
-  const mk = () => siteFilters(req, new Where());
-  const siteFiltered = !!(req.query.region_id || req.query.client_id || req.query.site_id || req.user.siteIds !== null);
   const itemId = num(req.query.item_id);
-
-  // ---- trend: supply (received at site from dispatch + local purchase + site GRN) vs consumption
-  const wt = mk();
-  const pf = wt.p(from), pt = wt.p(to);
-  const itemCond = itemId ? `AND l.item_id = ${wt.p(itemId)}` : '';
-  const trend = await q(
-    `SELECT to_char(g.d,'YYYY-MM-DD') d,
-            COALESCE(SUM(CASE WHEN l.txn_type IN ('DISPATCH_IN','LOCAL_PURCHASE','GRN') THEN l.qty END),0) supply_qty,
-            COALESCE(SUM(CASE WHEN l.txn_type IN ('DISPATCH_IN','LOCAL_PURCHASE','GRN') THEN l.qty*l.rate END),0) supply_value,
-            COALESCE(SUM(CASE WHEN l.txn_type='LOCAL_PURCHASE' THEN l.qty*l.rate END),0) local_value,
-            COALESCE(-SUM(CASE WHEN l.txn_type='CONSUMPTION' THEN l.qty END),0) consumption_qty,
-            COALESCE(-SUM(CASE WHEN l.txn_type='CONSUMPTION' THEN l.qty*l.rate END),0) consumption_value,
-            COALESCE(-SUM(CASE WHEN l.txn_type='WASTAGE' THEN l.qty*l.rate END),0) wastage_value
-     FROM generate_series(${pf}::date, ${pt}::date, '1 day') g(d)
-     LEFT JOIN (stock_ledger l JOIN sites s ON s.id=l.site_id) ON l.txn_date=g.d::date ${itemCond} ${wt.and}
-     GROUP BY g.d ORDER BY g.d`, wt.params);
-
-  // ---- indents
-  const wi = mk();
-  const ip1 = wi.p(from), ip2 = wi.p(to), ik = wi.p(indentKinds(req.user));
-  const indentStatus = await q(
-    `SELECT i.kind, i.status, COUNT(*)::int n FROM indents i JOIN sites s ON s.id=i.site_id
-     WHERE (i.indent_date BETWEEN ${ip1} AND ${ip2} OR i.status IN ('PENDING','APPROVED','PARTIAL')) AND i.kind = ANY(${ik}) ${wi.and}
-     GROUP BY i.kind, i.status`, wi.params);
-  const OPEN = ['DRAFT', 'PENDING', 'APPROVED', 'PARTIAL'];
-  const indents = {
-    open: indentStatus.filter((x) => OPEN.includes(x.status)).reduce((a, x) => a + x.n, 0),
-    closed: indentStatus.filter((x) => !OPEN.includes(x.status)).reduce((a, x) => a + x.n, 0),
-    by_status: indentStatus,
+  const category = req.query.category ? String(req.query.category) : null;
+  const byItem = (w: Where) => {
+    if (itemId) w.add('it.id = ?', itemId);
+    if (category) w.add('it.category = ?', category);
   };
-  const wo = mk();
-  wo.add('i.kind = ANY(?)', indentKinds(req.user));
-  const overdue = await one<any>(
-    `SELECT COUNT(*)::int n FROM indents i JOIN sites s ON s.id=i.site_id
-     WHERE i.status IN ('PENDING','APPROVED','PARTIAL') AND i.required_date < CURRENT_DATE ${wo.and}`, wo.params);
+  const kinds = [...indentKinds(req.user), ...(canSeeIndent(req.user, 'LOCAL') ? ['LOCAL'] : [])];
 
-  // ---- breakdown by region / client / site
-  const group = ({ region: 'rg.name', client: 'c.name', site: 's.name' } as Record<string, string>)[String(req.query.group ?? 'region')] ?? 'rg.name';
-  const wb = mk();
-  const b1 = wb.p(from), b2 = wb.p(to);
-  const breakdown = await q(
-    `SELECT ${group} name,
-            COALESCE(SUM(CASE WHEN l.txn_type IN ('DISPATCH_IN','LOCAL_PURCHASE','GRN') THEN l.qty*l.rate END),0) supply_value,
-            COALESCE(-SUM(CASE WHEN l.txn_type='CONSUMPTION' THEN l.qty*l.rate END),0) consumption_value,
-            COALESCE(SUM(CASE WHEN l.txn_type='LOCAL_PURCHASE' THEN l.qty*l.rate END),0) local_value
-     FROM stock_ledger l JOIN sites s ON s.id=l.site_id JOIN clients c ON c.id=s.client_id JOIN regions rg ON rg.id=s.region_id
-     WHERE l.txn_date BETWEEN ${b1} AND ${b2} ${wb.and}
-     GROUP BY 1 ORDER BY consumption_value DESC LIMIT 15`, wb.params);
+  // ---- indents raised in the period, valued at the rate paid, else the agreed rate, else the item's standard rate
+  const wi = siteFilters(req, new Where());
+  wi.add('i.kind = ANY(?)', kinds);
+  wi.add(`i.status NOT IN ('DRAFT','REJECTED','CANCELLED')`);
+  wi.add('i.indent_date >= ?', from);
+  wi.add('i.indent_date <= ?', to);
+  byItem(wi);
+  const raised = await q<{ uom: string; qty: number; value: number; ids: number[] }>(
+    `SELECT it.uom, SUM(x.qty) qty, SUM(x.qty * COALESCE(paid.rate, agreed.rate, it.std_purchase_rate, 0)) value, array_agg(DISTINCT i.id) ids
+     FROM indents i JOIN sites s ON s.id=i.site_id JOIN indent_lines l ON l.indent_id=i.id JOIN items it ON it.id=l.item_id
+     CROSS JOIN LATERAL (SELECT COALESCE(l.qty_approved, l.qty_requested) qty) x
+     LEFT JOIN LATERAL (SELECT SUM(g.qty*g.rate)/NULLIF(SUM(g.qty),0) rate FROM (
+         SELECT sl.qty, sl.rate FROM site_receipt_lines sl WHERE sl.indent_line_id=l.id
+         UNION ALL SELECT pl.qty, pl.rate FROM local_purchase_lines pl JOIN local_purchases lp ON lp.id=pl.lp_id WHERE lp.indent_id=i.id AND pl.item_id=l.item_id) g) paid ON TRUE
+     LEFT JOIN LATERAL (SELECT vr.rate FROM vendor_item_rates vr WHERE vr.item_id=l.item_id AND vr.effective_from <= i.required_date
+         ORDER BY (vr.vendor_id IS NOT DISTINCT FROM i.vendor_id) DESC, EXISTS (SELECT 1 FROM vendor_sites vs WHERE vs.vendor_id=vr.vendor_id AND vs.site_id=i.site_id) DESC,
+           vr.effective_from DESC LIMIT 1) agreed ON TRUE
+     ${wi.sql} GROUP BY it.uom ORDER BY qty DESC`, wi.params);
 
-  // ---- top consumed items (value)
-  const wc = mk();
-  const c1 = wc.p(from), c2 = wc.p(to);
-  const topItems = await q(
-    `SELECT i.name, i.uom, SUM(c.qty_used) qty, SUM(c.qty_wasted) wasted
-     FROM consumption c JOIN sites s ON s.id=c.site_id JOIN items i ON i.id=c.item_id
-     WHERE c.entry_date BETWEEN ${c1} AND ${c2} ${wc.and} GROUP BY i.id ORDER BY qty DESC LIMIT 10`, wc.params);
+  // ---- goods received at sites in the period: vendor deliveries, delivery challans and local purchases
+  const wg = siteFilters(req, new Where());
+  wg.add(`l.txn_type IN ('GRN','DISPATCH_IN','LOCAL_PURCHASE')`);
+  wg.add('l.txn_date >= ?', from);
+  wg.add('l.txn_date <= ?', to);
+  byItem(wg);
+  const received = await q<{ uom: string; qty: number; value: number }>(
+    `SELECT it.uom, SUM(l.qty) qty, SUM(l.qty*l.rate) value FROM stock_ledger l JOIN sites s ON s.id=l.site_id JOIN items it ON it.id=l.item_id
+     ${wg.sql} GROUP BY it.uom ORDER BY qty DESC`, wg.params);
 
-  // ---- stock value & alerts
-  const ws = mk();
-  const stock = await one<any>(
-    `SELECT COALESCE(SUM(st.qty * COALESCE(st.avg_rate,i.std_purchase_rate)),0) site_value,
-            COUNT(*) FILTER (WHERE st.qty <= COALESCE(sis.reorder_level,i.reorder_level))::int low_count
-     FROM v_site_stock st JOIN sites s ON s.id=st.site_id JOIN items i ON i.id=st.item_id
-     LEFT JOIN site_item_settings sis ON sis.site_id=st.site_id AND sis.item_id=st.item_id ${ws.sql}`, ws.params);
-  const wh = siteFiltered ? { value: null } : await one<any>(
-    `SELECT COALESCE(SUM(st.qty*COALESCE(st.avg_rate,i.std_purchase_rate)),0) value FROM v_wh_stock st JOIN items i ON i.id=st.item_id`);
+  // ---- open now, whenever raised
+  const wo = siteFilters(req, new Where());
+  wo.add('i.kind = ANY(?)', kinds);
+  wo.add(WAITING);
+  if (itemId || category) {
+    const c = [itemId && `it.id = ${wo.p(itemId)}`, category && `it.category = ${wo.p(category)}`].filter(Boolean).join(' AND ');
+    wo.add(`EXISTS (SELECT 1 FROM indent_lines l JOIN items it ON it.id=l.item_id WHERE l.indent_id=i.id AND ${c})`);
+  }
+  const open = await one(
+    `SELECT COUNT(*)::int n, COUNT(*) FILTER (WHERE i.kind='MILK')::int milk, COUNT(*) FILTER (WHERE i.required_date < CURRENT_DATE)::int overdue,
+            MIN(i.required_date) first, MAX(i.required_date) last
+     FROM indents i JOIN sites s ON s.id=i.site_id ${wo.sql}`, wo.params);
 
-  // ---- payments: vendor (bill status) & RM wise, client receivables
-  const vendorStatus = await q(
-    `SELECT v.name, SUM(b.amount+b.tax_amount) billed, SUM(b.paid) paid, SUM(b.balance) balance,
-            SUM(CASE WHEN b.status<>'PAID' AND b.due_date<CURRENT_DATE THEN b.balance ELSE 0 END) overdue
-     FROM v_vendor_bill_status b JOIN vendors v ON v.id=b.vendor_id
-     WHERE b.bill_date <= $2 AND (b.status<>'PAID' OR b.bill_date >= $1)
-     GROUP BY v.id ORDER BY balance DESC, billed DESC LIMIT 10`, [from, to]);
-  const itemStatus = await q(
-    `SELECT i.name, SUM(l.amount) billed,
-            SUM(l.amount * COALESCE(b.paid / NULLIF(b.amount + b.tax_amount,0),0)) paid,
-            SUM(l.amount * (1 - COALESCE(b.paid / NULLIF(b.amount + b.tax_amount,0),0))) balance
-     FROM vendor_bill_lines l JOIN v_vendor_bill_status b ON b.id=l.bill_id JOIN items i ON i.id=l.item_id
-     WHERE b.bill_date <= $2 AND (b.status<>'PAID' OR b.bill_date >= $1)
-     GROUP BY i.id ORDER BY balance DESC, billed DESC LIMIT 10`, [from, to]);
-  const payTotals = await one<any>(
-    `SELECT COALESCE(SUM(balance) FILTER (WHERE status<>'PAID'),0) open_amount, COUNT(*) FILTER (WHERE status<>'PAID')::int open_count,
-            COUNT(*) FILTER (WHERE status='PAID' AND bill_date BETWEEN $1 AND $2)::int closed_count,
-            COALESCE(SUM(balance) FILTER (WHERE status<>'PAID' AND due_date<CURRENT_DATE),0) overdue_amount
-     FROM v_vendor_bill_status`, [from, to]);
-  const wr = mk();
-  const recv = await one<any>(
-    `SELECT COALESCE(SUM(i.balance) FILTER (WHERE i.status<>'PAID'),0) open_amount,
-            COALESCE(SUM(i.balance) FILTER (WHERE i.status<>'PAID' AND i.due_date<CURRENT_DATE),0) overdue_amount,
-            COUNT(*) FILTER (WHERE i.status<>'PAID')::int open_count
-     FROM v_client_invoice_status i JOIN sites s ON s.id=i.site_id ${wr.sql}`, wr.params);
-
-  // ---- attendance today
-  const wa = mk();
-  const att = await one<any>(
-    `SELECT COUNT(DISTINCT dp.employee_id)::int deployed,
-            COUNT(DISTINCT a.employee_id) FILTER (WHERE a.status IN ('P','OT','HD'))::int present,
-            COUNT(DISTINCT a.employee_id)::int marked
-     FROM deployments dp JOIN sites s ON s.id=dp.site_id
-     LEFT JOIN attendance a ON a.employee_id=dp.employee_id AND a.att_date=CURRENT_DATE
-     WHERE dp.from_date<=CURRENT_DATE AND (dp.to_date IS NULL OR dp.to_date>=CURRENT_DATE) ${wa.and}`, wa.params);
-
-  const sum = (k: string) => trend.reduce((a: number, x: any) => a + Number(x[k] || 0), 0);
+  const sum = (rows: { value: number }[]) => rows.reduce((a, x) => a + Number(x.value), 0);
+  const qtyOf = (rows: { uom: string; qty: number }[]) => rows.map(({ uom, qty }) => ({ uom, qty }));
   res.json({
-    from, to,
-    kpis: {
-      supply_value: sum('supply_value'), consumption_value: sum('consumption_value'), local_value: sum('local_value'),
-      wastage_value: sum('wastage_value'),
-      site_stock_value: stock.site_value, wh_stock_value: wh?.value, low_stock: stock.low_count,
-      indents_open: indents.open, indents_closed: indents.closed, indents_overdue: overdue.n,
-      payables_open: payTotals.open_amount, payables_overdue: payTotals.overdue_amount,
-      payables_open_count: payTotals.open_count, payables_closed_count: payTotals.closed_count,
-      receivables_open: recv.open_amount, receivables_overdue: recv.overdue_amount,
-      staff_deployed: att.deployed, staff_present: att.present, staff_marked: att.marked,
-    },
-    trend, indents, breakdown, top_items: topItems,
-    payments: { vendors: vendorStatus, items: itemStatus },
+    from, to, open,
+    indent: { n: new Set(raised.flatMap((x) => x.ids)).size, qty: qtyOf(raised), value: sum(raised) },
+    grn: { qty: qtyOf(received), value: sum(received) },
   });
 });
 
@@ -160,7 +96,7 @@ r.get('/alerts', async (req, res) => {
     const wo = mk();
     wo.add('i.kind = ANY(?)', indentKinds(u));
     const od = await q(`SELECT i.id, i.kind, i.indent_no, s.name site, i.required_date FROM indents i JOIN sites s ON s.id=i.site_id
-       WHERE i.status IN ('PENDING','APPROVED','PARTIAL') AND i.required_date < CURRENT_DATE ${wo.and} ORDER BY i.required_date LIMIT 100`, wo.params);
+       WHERE ${WAITING} AND i.required_date < CURRENT_DATE ${wo.and} ORDER BY i.required_date LIMIT 100`, wo.params);
     for (const x of od)
       alerts.push({ type: 'INDENT_OVERDUE', severity: 'high', title: `Indent ${x.indent_no} overdue`, detail: `${x.site}, required ${x.required_date}`, link: `/${x.kind === 'MILK' ? 'milk' : 'indents'}/${x.id}` });
 
@@ -322,11 +258,11 @@ const REPORTS: Record<string, ReportDef> = {
   },
   indents: {
     label: 'Indents (open / closed, fulfilment)',
-    sql: `SELECT x.indent_date d, ${SITE_DIMS}, i.name item, i.uom, i.category::text category, x.status::text status,
+    sql: `SELECT x.indent_date d, ${SITE_DIMS}, i.name item, i.uom, i.category::text category, CASE x.status WHEN 'PARTIAL' THEN 'Fulfilled with less qty' ELSE x.status::text END status,
                  l.qty_requested, COALESCE(l.qty_approved,l.qty_requested) qty_approved, l.qty_fulfilled, x.id indent_id,
                  CASE WHEN x.status IN ('DRAFT','PENDING','APPROVED','PARTIAL') THEN 1 ELSE 0 END is_open,
                  CASE WHEN x.closed_at IS NOT NULL THEN EXTRACT(EPOCH FROM (x.closed_at - x.created_at))/3600 END tat_hours
-          FROM indents x JOIN indent_lines l ON l.indent_id=x.id ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=l.item_id {where}`,
+          FROM indents x JOIN indent_lines l ON l.indent_id=x.id ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=l.item_id {where} AND x.kind<>'LOCAL'`,
     dateCol: 'x.indent_date', siteAlias: 's', itemCol: 'i.id', categoryCol: 'i.category',
     dims: ['d', 'month', 'region', 'client', 'site', 'item', 'category', 'status'],
     measures: { indents: 'COUNT(DISTINCT indent_id)', open_indents: 'COUNT(DISTINCT CASE WHEN is_open=1 THEN indent_id END)',
@@ -416,11 +352,11 @@ const REPORTS: Record<string, ReportDef> = {
   },
   milk_indents: {
     label: 'Milk: ordered vs delivered', group: 'milk',
-    sql: `SELECT x.required_date d, ${SITE_DIMS}, COALESCE(v.name, (SELECT string_agg(DISTINCT rv.name, ', ') FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id JOIN vendors rv ON rv.id=sr.vendor_id WHERE sl.indent_line_id=l.id), 'Not delivered yet') vendor, i.name item, i.uom, x.status::text status, x.id indent_id,
+    sql: `SELECT x.required_date d, ${SITE_DIMS}, COALESCE(v.name, (SELECT string_agg(DISTINCT rv.name, ', ') FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id JOIN vendors rv ON rv.id=sr.vendor_id WHERE sl.indent_line_id=l.id), 'Not delivered yet') vendor, i.name item, i.uom, CASE x.status WHEN 'PARTIAL' THEN 'Fulfilled with less qty' ELSE x.status::text END status, x.id indent_id,
                  l.qty_requested, COALESCE(l.qty_approved,l.qty_requested) qty_approved, l.qty_fulfilled,
                  CASE WHEN x.status IN ('PENDING','APPROVED','PARTIAL') THEN GREATEST(COALESCE(l.qty_approved,l.qty_requested)-l.qty_fulfilled,0) ELSE 0 END qty_pending
           FROM indents x JOIN indent_lines l ON l.indent_id=x.id ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=l.item_id
-          LEFT JOIN vendors v ON v.id=x.vendor_id {where} AND i.is_milk AND x.status NOT IN ('DRAFT','CANCELLED','REJECTED')`,
+          LEFT JOIN vendors v ON v.id=x.vendor_id {where} AND i.is_milk AND x.kind<>'LOCAL' AND x.status NOT IN ('DRAFT','CANCELLED','REJECTED')`,
     dateCol: 'x.required_date', siteAlias: 's', itemCol: 'i.id',
     vendorCol: 'COALESCE(x.vendor_id, (SELECT sr.vendor_id FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id WHERE sl.indent_line_id=l.id ORDER BY sr.id DESC LIMIT 1))',
     dims: ['d', 'month', 'region', 'client', 'site', 'vendor', 'item', 'status'],

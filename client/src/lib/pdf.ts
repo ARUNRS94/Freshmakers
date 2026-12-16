@@ -23,7 +23,8 @@ export interface PdfDoc {
   meta?: [string, string | null | undefined][];
   columns: PdfColumn[];
   rows: PdfCell[][];
-  totals?: [string, string][];
+  /** Name and value; compact documents may give a value for each `litres` column */
+  totals?: string[][];
   notes?: string | null;
   signatures?: string[];
   filename: string;
@@ -31,7 +32,7 @@ export interface PdfDoc {
   compact?: boolean;
   /** Compact documents: rows under a heading that is repeated on every page they run to; used in place of `rows` */
   sections?: { title: string; note?: string; rows: PdfCell[][] }[];
-  /** Compact documents: heading over `totals`, which sit under the last three columns */
+  /** Compact documents: heading over `totals`, which sit under the product and quantity columns */
   totalsTitle?: string;
 }
 
@@ -107,7 +108,7 @@ function compactBody(doc: Doc, autoTable: typeof import('jspdf-autotable').defau
   const asLines = (v: PdfCell) => (Array.isArray(v) ? v : String(v ?? '').split('\n'));
   const sections: NonNullable<PdfDoc['sections']> = d.sections ?? [{ title: '', rows: d.rows }];
   // room for the ml only when something on the list has any
-  const anyMl = [...sections.flatMap((sec) => sec.rows.flatMap((r) => r.filter((_, i) => d.columns[i].litres).flatMap(asLines))), ...(d.totals ?? []).map((t) => t[1])].some((t) => / ml$/.test(t));
+  const anyMl = [...sections.flatMap((sec) => sec.rows.flatMap((r) => r.filter((_, i) => d.columns[i].litres).flatMap(asLines))), ...(d.totals ?? []).flatMap((t) => t.slice(1))].some((t) => / ml$/.test(t));
   doc.setFont('helvetica', 'bold').setFontSize(SIZE);
   const mlRoom = anyMl ? doc.getTextWidth(' 888 ml') : 0;
 
@@ -156,14 +157,15 @@ function compactBody(doc: Doc, autoTable: typeof import('jspdf-autotable').defau
     });
   });
 
-  // totals use the same columns as the list: the name under the product, the quantity under the total
+  // totals use the same columns as the list: the name under the product, the quantities under the last columns
   const totals = d.totals ?? [];
   if (totals.length) {
     const lead = n - 3;
+    const values = totals[0].length - 1;
     autoTable(doc, {
       ...table, startY: endOfTable() + 2.5, pageBreak: 'avoid',
       head: d.totalsTitle && totals.length > 1 ? [[{ content: '', colSpan: lead }, { content: d.totalsTitle, colSpan: 3, styles: band }]] : [],
-      body: totals.map(([name]) => [...Array(lead).fill(''), { content: name, colSpan: 2 }, ' ']),
+      body: totals.map(([name]) => [...Array(lead).fill(''), { content: name, colSpan: 3 - values }, ...Array(values).fill(' ')]),
       didParseCell: (h) => {
         if (h.section !== 'body' || h.column.index < lead) return;
         const last = h.row.index === totals.length - 1;
@@ -171,7 +173,7 @@ function compactBody(doc: Doc, autoTable: typeof import('jspdf-autotable').defau
         h.cell.styles.lineWidth = last ? { top: 0.3 } : { bottom: 0.15 };
         if (last) { h.cell.styles.fontStyle = 'bold'; h.cell.styles.lineColor = BRAND; }
       },
-      didDrawCell: (h) => { if (h.section === 'body' && h.column.index === n - 1) drawLitres(h.cell, [totals[h.row.index][1]], h.row.index === totals.length - 1); },
+      didDrawCell: (h) => { if (h.section === 'body' && h.column.index >= n - values) drawLitres(h.cell, [totals[h.row.index][h.column.index - n + values + 1]], h.row.index === totals.length - 1); },
     });
   }
   return endOfTable() + 2;

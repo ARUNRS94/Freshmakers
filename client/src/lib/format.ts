@@ -15,9 +15,9 @@ export function litres(v: unknown) {
 }
 
 /** Litres of each milk across some indents, by name */
-export function milkTotals(indents: any[]): [string, number][] {
+export function milkTotals(indents: any[], field = 'qty'): [string, number][] {
   const m = new Map<string, number>();
-  for (const r of indents) for (const l of r.lines ?? []) m.set(l.item_name, (m.get(l.item_name) ?? 0) + Number(l.qty));
+  for (const r of indents) for (const l of r.lines ?? []) m.set(l.item_name, (m.get(l.item_name) ?? 0) + Number(l[field] ?? 0));
   return [...m].sort((a, b) => a[0].localeCompare(b[0]));
 }
 
@@ -91,9 +91,12 @@ export const ROLE_LABEL: Record<string, string> = {
   CBO: 'CBO', SCM: 'Supply Chain', VENDOR: 'Vendor', FINANCE: 'Finance',
 };
 
+/** An indent's status in words; a short delivery counts as fulfilled with less */
+export const indentStatus = (s: string) => (s === 'PARTIAL' ? 'FULFILLED WITH LESS QTY' : s);
+
 export const STATUS_TONE: Record<string, 'green' | 'amber' | 'red' | 'blue' | 'gray' | 'teal'> = {
   OK: 'green', LOW: 'amber', OUT: 'red',
-  DRAFT: 'gray', PENDING: 'amber', APPROVED: 'blue', PARTIAL: 'teal', FULFILLED: 'green', CLOSED: 'gray', REJECTED: 'red', CANCELLED: 'gray',
+  DRAFT: 'gray', PENDING: 'amber', APPROVED: 'blue', PARTIAL: 'teal', 'FULFILLED WITH LESS QTY': 'teal', FULFILLED: 'green', CLOSED: 'gray', REJECTED: 'red', CANCELLED: 'gray',
   OPEN: 'amber', RECEIVED: 'green', IN_TRANSIT: 'blue', PAID: 'green', PENDING_APPROVAL: 'amber',
   DIRECT: 'teal', WAREHOUSE: 'blue',
   P: 'green', A: 'red', HD: 'amber', L: 'blue', WO: 'gray', OT: 'teal',

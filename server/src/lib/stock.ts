@@ -110,6 +110,9 @@ export async function clientRate(db: Db, clientId: number, itemId: number, onDat
   return it.category === 'MRP' && it.mrp ? it.mrp : it.std_sale_rate;
 }
 
+/** Indents (alias i) still waiting for approval or goods. One delivered short by a vendor is done; what a warehouse still owes is not. */
+export const WAITING = `(i.status IN ('PENDING','APPROVED') OR (i.status='PARTIAL' AND i.route='WAREHOUSE'))`;
+
 /** Recompute qty_fulfilled on indent lines and the indent status after a fulfilment movement */
 export async function refreshIndent(db: Db, indentId: number) {
   await db.query(

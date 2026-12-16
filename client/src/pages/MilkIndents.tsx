@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, qs } from '../lib/api';
 import { useApi, useQueryState } from '../lib/hooks';
-import { addDays, fmtDate, litres, milkTotals, today } from '../lib/format';
+import { addDays, fmtDate, indentStatus, litres, milkTotals, today } from '../lib/format';
 import { Badge, Card, ErrorBox, Icon, PageHeader, Tabs, useToast } from '../components/ui';
 import { Input } from '../components/Form';
 import { Seg } from '../components/QuickEntry';
@@ -98,7 +98,7 @@ export default function MilkIndents() {
               render: (r) => <span>{(r.lines ?? []).map((l: any) => <span key={l.item_id} style={{ display: 'block' }}>{l.item_name} <strong>{litres(l.qty)}</strong></span>)}</span> },
             { key: 'total_qty', label: 'Total', align: 'right', render: (r) => litres(r.total_qty) },
             { key: 'required_date', label: 'Needed on', render: (r) => fmtDate(r.required_date) },
-            { key: 'status', label: 'Status', render: (r) => <Badge>{r.status}</Badge> },
+            { key: 'status', label: 'Status', value: (r) => indentStatus(r.status), render: (r) => <Badge>{indentStatus(r.status)}</Badge> },
             { key: 'created_by_name', label: 'Raised by', hideMobile: true },
           ]} />
       </Card>
