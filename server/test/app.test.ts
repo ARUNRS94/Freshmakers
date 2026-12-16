@@ -138,7 +138,7 @@ test('vendors are mapped to sites, and milk is only for today or tomorrow', asyn
 test('buy locally: no approval, then its own GRN with stock, bill, payment and photo', async () => {
   const lk = (await call('/lookups')).data;
   const [site, other] = lk.sites;
-  const shop = lk.vendors.find((v: any) => v.vendor_type === 'LOCAL_MARKET');
+  const shop = lk.vendors[0];
   const milk = lk.items.find((i: any) => i.is_milk);
   const dry = lk.items.find((i: any) => !i.is_milk);
   const sup = await makeUser('SUPERVISOR', { site_ids: [site.id] });
@@ -155,7 +155,7 @@ test('buy locally: no approval, then its own GRN with stock, bill, payment and p
   assert.ok(!(await call('/indents', { token: sup })).data.some((x: any) => x.id === ind.data.id), 'kept out of the approval list');
   assert.equal((await call(`/indents/${ind.data.id}/receive`, { body: { vendor_id: shop.id, lines: [{ indent_line_id: d.lines[0].id, qty: 1 }] } })).status, 400);
 
-  const receive = (lines: any[], more = {}) => call(`/local-purchases/indents/${ind.data.id}/receive`, { token: sup, body: { vendor_id: shop.id, payment_mode: 'CASH', lines, ...more } });
+  const receive = (lines: any[], more = {}) => call(`/local-purchases/indents/${ind.data.id}/receive`, { token: sup, body: { payment_mode: 'CASH', lines, ...more } });
   assert.equal((await receive([{ item_id: dry.id, qty: 1 }])).status, 400, 'a rate is needed');
   assert.equal((await receive([{ item_id: 999999, qty: 1, rate: 1 }])).status, 400);
   const before = await stock();
@@ -165,6 +165,7 @@ test('buy locally: no approval, then its own GRN with stock, bill, payment and p
   d = await detail();
   assert.equal(d.status, 'PARTIAL');
   assert.equal(d.local_purchases[0].photos.length, 1);
+  assert.equal(d.local_purchases[0].vendor_name, 'Local Vendor');
   const bill = (await db.query(`SELECT b.amount, (SELECT SUM(amount) FROM vendor_payments p WHERE p.bill_id=b.id) paid FROM vendor_bills b WHERE lp_id=$1`, [grn.data.id])).rows[0];
   assert.deepEqual([Number(bill.amount), Number(bill.paid)], [50, 50]);
   assert.equal((await receive([{ item_id: dry.id, qty: 1, rate: 50 }, { item_id: milk.id, qty: 4, rate: 60 }])).status, 201);

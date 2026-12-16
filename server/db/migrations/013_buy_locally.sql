@@ -11,8 +11,10 @@ ALTER TABLE grn_photos DROP CONSTRAINT IF EXISTS grn_photos_one_parent;
 ALTER TABLE grn_photos ADD CONSTRAINT grn_photos_one_parent CHECK (num_nonnulls(site_receipt_id, grn_id, dispatch_id, lp_id) = 1);
 CREATE INDEX IF NOT EXISTS idx_grn_photos_lp ON grn_photos(lp_id);
 
--- a local GRN needs a shop to name; a database already in use that has none gets one
+-- local purchases are all recorded under one vendor
+UPDATE vendors SET name = 'Local Vendor' WHERE id = (SELECT MIN(id) FROM vendors WHERE name = 'Local Market' AND vendor_type = 'LOCAL_MARKET')
+  AND NOT EXISTS (SELECT 1 FROM vendors WHERE lower(name) = 'local vendor');
 INSERT INTO vendors(code, name, vendor_type, payment_terms_days, lead_time_days)
-SELECT 'LOCAL', 'Local Market', 'LOCAL_MARKET', 0, 0
-WHERE EXISTS (SELECT 1 FROM vendors) AND NOT EXISTS (SELECT 1 FROM vendors WHERE vendor_type = 'LOCAL_MARKET')
+SELECT 'LOCAL-VENDOR', 'Local Vendor', 'LOCAL_MARKET', 0, 0
+WHERE EXISTS (SELECT 1 FROM vendors) AND NOT EXISTS (SELECT 1 FROM vendors WHERE lower(name) = 'local vendor')
 ON CONFLICT DO NOTHING;

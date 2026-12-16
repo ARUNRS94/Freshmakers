@@ -578,13 +578,20 @@ r.get('/local-purchases', async (req, res) => {
 
 interface LocalBuy { siteId: number | null; whId?: number | null; indentId: number | null; day: string; at?: string | null; body: any; lines: any[] }
 
+/** Local purchases come from whichever shop is near the site, so they are all recorded under one vendor */
+async function localVendor(c: PoolClient): Promise<{ id: number; payment_terms_days: number }> {
+  const find = () => one<{ id: number; payment_terms_days: number }>(`SELECT id, payment_terms_days FROM vendors WHERE lower(name)='local vendor' ORDER BY active DESC, id LIMIT 1`, [], c);
+  const known = await find();
+  if (known) return known;
+  await c.query(`INSERT INTO vendors(code,name,vendor_type,payment_terms_days,lead_time_days) VALUES ('LOCAL-VENDOR','Local Vendor','LOCAL_MARKET',0,0) ON CONFLICT DO NOTHING`);
+  return must((await find()) ?? undefined, 'Local Vendor');
+}
+
 /** Records goods bought from a shop: stock, the bill, and its payment unless it is to be paid later */
 async function recordLocalPurchase(c: PoolClient, user: AuthUser, { siteId, whId = null, indentId, day, at = null, body, lines: ls }: LocalBuy) {
-  const vendorId = must(num(body.vendor_id), 'Vendor / shop');
   const mode = body.payment_mode ?? 'CASH';
   if (!PAY_MODES.includes(mode)) throw bad('Unknown payment mode');
-  if (siteId) await assertVendorServes(c, vendorId, siteId);
-  await assertVendorSupplies(c, vendorId, ls.map((l) => Number(l.item_id)).filter(Boolean));
+  const { id: vendorId, payment_terms_days: terms } = await localVendor(c);
   const no = await nextDocNo('LP', c);
   const lp = await one<any>(
     `INSERT INTO local_purchases(lp_no,purchase_date,vendor_id,site_id,warehouse_id,indent_id,reason,bill_no,payment_mode,purchased_by,notes,created_by,purchase_time)
@@ -604,10 +611,9 @@ async function recordLocalPurchase(c: PoolClient, user: AuthUser, { siteId, whId
     amount += amt;
     billLines.push({ item_id: l.item_id, qty, rate, amt });
   }
-  const v = await one<any>('SELECT payment_terms_days FROM vendors WHERE id=$1', [vendorId], c);
   const bill = await one<any>(
     `INSERT INTO vendor_bills(bill_no,vendor_id,bill_date,due_date,lp_id,amount) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-    [body.bill_no || no, vendorId, day, mode === 'CREDIT' ? addDays(day, v?.payment_terms_days ?? 0) : day, lp.id, amount], c);
+    [body.bill_no || no, vendorId, day, mode === 'CREDIT' ? addDays(day, terms ?? 0) : day, lp.id, amount], c);
   for (const b of billLines)
     await c.query('INSERT INTO vendor_bill_lines(bill_id,item_id,qty,rate,amount) VALUES ($1,$2,$3,$4,$5)', [bill.id, b.item_id, b.qty, b.rate, b.amt]);
   if (mode !== 'CREDIT' && amount > 0)

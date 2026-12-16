@@ -13,7 +13,6 @@ import { PAY_MODES } from './LocalGrn';
 export default function LocalPurchaseForm() {
   const [sp] = useSearchParams();
   const indentId = sp.get('indent_id');
-  const lk = useLookups();
   const nav = useNavigate();
   const toast = useToast();
   const [siteOverride, setSiteOverride] = useState(sp.get('site_id') ?? '');
@@ -49,7 +48,7 @@ export default function LocalPurchaseForm() {
     if (ls.some((l) => l.rate === '' || l.rate === undefined)) return fail('Enter the rate paid for every item');
     setBusy(true);
     try {
-      await api('/local-purchases', { body: { site_id: Number(siteId), vendor_id: Number(vendorId), purchase_date: date, reason, payment_mode: mode, bill_no: billNo,
+      await api('/local-purchases', { body: { site_id: Number(siteId), purchase_date: date, reason, payment_mode: mode, bill_no: billNo,
         indent_id: Number(indentId), lines: ls.map((l) => ({ item_id: Number(l.item_id), qty: Number(l.qty), rate: Number(l.rate) })) } });
       toast('Purchase recorded and stock updated');
       nav(`/indents/${indentId}`);
@@ -77,10 +76,7 @@ export default function LocalPurchaseForm() {
             <Input type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
           </div>
           <div className="entry-head">
-            <div className="site">
-              <Select value={vendorId} aria-label="Bought from" onChange={(e) => setPickedVendor(e.target.value)}
-                options={vendors.map((v) => ({ value: v.id, label: `${v.name}${v.vendor_type === 'LOCAL_MARKET' ? '' : ' (vendor)'}` }))} />
-            </div>
+            <div className="site"><div className="input input-static" aria-label="Bought from">Local Vendor</div></div>
             <Seg label="Payment" value={mode} onChange={setMode} options={PAY_MODES} />
           </div>
           <ItemSheet lines={lines} onChange={setLines} withRate leadCategory="STORE" />
