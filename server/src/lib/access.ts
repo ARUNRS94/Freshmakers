@@ -26,7 +26,7 @@ export const MODULES = [
   { key: 'milk_indents', label: 'Milk indents (view and raise)', group: 'Milk', view: [...SITE_ENTRY, 'CBO', 'SCM', WH], edit: RAISERS },
   { key: 'milk_reports', label: 'Milk reports', group: 'Milk', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM', 'FINANCE'] },
   { key: 'planner', label: 'Tomorrow’s requirement', group: 'Site operations', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM'] },
-  { key: 'local_purchases', label: 'Buy locally (raise, GRN and purchases)', group: 'Site operations', view: [...RAISERS, 'CBO'], edit: RAISERS },
+  { key: 'local_purchases', label: 'Buy locally (no approval) and local purchases', group: 'Site operations', view: [...RAISERS, 'CBO'], edit: RAISERS },
   { key: 'stock_counts', label: 'Stock count', group: 'Site operations', view: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'SCM', WH], edit: ['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'SCM', WH] },
   { key: 'transfers', label: 'Transfers (submit)', group: 'Site operations', view: ['SUPERVISOR', 'OPS_HEAD', 'SCM', WH], edit: ['SUPERVISOR', 'OPS_HEAD', 'SCM'] },
   { key: 'transfer_approve', label: 'Approve transfers', group: 'Site operations', edit: ['SCM'] },
@@ -78,7 +78,7 @@ export const VIEW_GATES: Gate[] = [
   { path: '/dashboard', module: 'dashboard' },
   { path: '/consumption', module: 'consumption' },
   { path: '/stock', module: 'stock' },
-  { path: '/indents', module: 'indents', orView: ['milk_indents', 'local_purchases'] },
+  { path: '/indents', module: 'indents', orView: ['milk_indents'] },
   { path: '/milk', module: 'milk_indents' },
   // the indent form shows stock and suggested quantities from the planner
   { path: '/planner', module: 'planner', orEdit: ['indents', 'milk_indents'] },

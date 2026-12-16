@@ -22,7 +22,7 @@ r.get('/dashboard', async (req, res) => {
     if (itemId) w.add('it.id = ?', itemId);
     if (category) w.add('it.category = ?', category);
   };
-  const kinds = [...indentKinds(req.user), ...(canSeeIndent(req.user, 'LOCAL') ? ['LOCAL'] : [])];
+  const kinds = indentKinds(req.user);
 
   // ---- indents raised in the period, valued at the rate paid, else the agreed rate, else the item's standard rate
   const wi = siteFilters(req, new Where());
@@ -273,7 +273,7 @@ const REPORTS: Record<string, ReportDef> = {
                  l.qty_requested, COALESCE(l.qty_approved,l.qty_requested) qty_approved, l.qty_fulfilled, x.id indent_id,
                  CASE WHEN x.status IN ('DRAFT','PENDING','APPROVED','PARTIAL') THEN 1 ELSE 0 END is_open,
                  CASE WHEN x.closed_at IS NOT NULL THEN EXTRACT(EPOCH FROM (x.closed_at - x.created_at))/3600 END tat_hours
-          FROM indents x JOIN indent_lines l ON l.indent_id=x.id ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=l.item_id {where} AND x.kind<>'LOCAL'`,
+          FROM indents x JOIN indent_lines l ON l.indent_id=x.id ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=l.item_id {where}`,
     dateCol: 'x.indent_date', siteAlias: 's', itemCol: 'i.id', categoryCol: 'i.category',
     dims: ['d', 'month', 'region', 'client', 'site', 'item', 'category', 'status'],
     measures: { indents: 'COUNT(DISTINCT indent_id)', open_indents: 'COUNT(DISTINCT CASE WHEN is_open=1 THEN indent_id END)',
@@ -373,7 +373,7 @@ const REPORTS: Record<string, ReportDef> = {
                  l.qty_fulfilled * COALESCE((SELECT SUM(sl.qty*sl.rate)/NULLIF(SUM(sl.qty),0) FROM site_receipt_lines sl WHERE sl.indent_line_id=l.id), i.std_purchase_rate, 0) purchase_value,
                  CASE WHEN x.status IN ('PENDING','APPROVED','PARTIAL') THEN GREATEST(COALESCE(l.qty_approved,l.qty_requested)-l.qty_fulfilled,0) ELSE 0 END qty_pending
           FROM indents x JOIN indent_lines l ON l.indent_id=x.id ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=l.item_id
-          LEFT JOIN vendors v ON v.id=x.vendor_id {where} AND i.is_milk AND x.kind<>'LOCAL' AND x.status NOT IN ('DRAFT','CANCELLED','REJECTED')`,
+          LEFT JOIN vendors v ON v.id=x.vendor_id {where} AND i.is_milk AND x.status NOT IN ('DRAFT','CANCELLED','REJECTED')`,
     dateCol: 'x.required_date', siteAlias: 's', itemCol: 'i.id',
     vendorCol: 'COALESCE(x.vendor_id, (SELECT sr.vendor_id FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id WHERE sl.indent_line_id=l.id ORDER BY sr.id DESC LIMIT 1))',
     dims: ['d', 'month', 'region', 'client', 'site', 'vendor', 'item', 'status'],

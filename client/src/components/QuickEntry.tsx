@@ -5,6 +5,9 @@ import { Icon } from './ui';
 import { Select } from './Form';
 import { validLines, type Line } from './LineItems';
 
+/** How something bought from a shop was paid for */
+export const PAY_MODES = [{ value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' }, { value: 'CARD', label: 'Card' }, { value: 'CREDIT', label: 'Pay later' }];
+
 /** Enter jumps to the next quantity box, so a whole sheet can be keyed without touching the mouse */
 export function focusNext(e: KeyboardEvent<HTMLInputElement>) {
   if (e.key !== 'Enter') return;

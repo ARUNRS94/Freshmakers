@@ -6,8 +6,7 @@ import { addDays, money, today } from '../lib/format';
 import { Card, ErrorBox, PageHeader, useToast } from '../components/ui';
 import { Field, Input, Select } from '../components/Form';
 import { validLines, type Line } from '../components/LineItems';
-import { ItemSheet, Seg, SiteSelect } from '../components/QuickEntry';
-import { PAY_MODES } from './LocalGrn';
+import { ItemSheet, PAY_MODES, Seg, SiteSelect } from '../components/QuickEntry';
 
 /** Supply Chain buys what a warehouse indent is short of, and it counts towards that indent */
 export default function LocalPurchaseForm() {

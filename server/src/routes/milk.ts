@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import type { PoolClient } from 'pg';
 import { q, one, tx, Where, nextDocNo } from '../lib/db.js';
-import { need, assertSite, siteFilters } from '../lib/auth.js';
-import { bad, date, forbidden, lines, must, num } from '../lib/http.js';
+import { need, assertSite, hasAccess, siteFilters } from '../lib/auth.js';
+import { bad, date, forbidden, lines, must, num, today } from '../lib/http.js';
 import { APPROVED_BY, audit, stockQty } from '../lib/stock.js';
-import { checkMilkDay, loadIndent, onlyVendorFor, SITE_VENDORS, submitIndent } from './operations.js';
+import { checkMilkDay, loadIndent, localVendor, onlyVendorFor, SITE_VENDORS, submitIndent } from './operations.js';
 
 const r = Router();
 
@@ -61,16 +61,22 @@ async function saveLines(c: PoolClient, indentId: number, siteId: number, ls: { 
       [indentId, l.item_id, l.qty, await stockQty(c, { site_id: siteId }, l.item_id)]);
 }
 
+/** A milk order for a site. With `local` it is bought from a nearby shop today: approved at once, under Local Vendor */
 r.post('/milk/indents', need('milk_indents'), async (req, res) => {
+  const local = req.body.local === true;
+  if (local && !hasAccess(req.user, 'local_purchases', 'edit')) throw forbidden('You do not have access to buy locally');
   const siteId = must(num(req.body.site_id), 'Site');
   assertSite(req.user, siteId);
   const out = await tx(async (c) => {
-    const { vendorId, day, ls } = await readBody(c, req.body, siteId);
+    const { vendorId, day, ls } = await readBody(c, local ? { ...req.body, required_date: today() } : req.body, siteId);
     const ind = (await one<any>(
       `INSERT INTO indents(indent_no,site_id,vendor_id,required_date,notes,created_by,route,kind) VALUES ($1,$2,$3,$4,$5,$6,'DIRECT','MILK') RETURNING *`,
-      [await nextDocNo('MILK', c), siteId, vendorId, day, req.body.notes || null, req.user.id], c))!;
+      [await nextDocNo(local ? 'LOC' : 'MILK', c), siteId, local ? (await localVendor(c)).id : vendorId, day, req.body.notes || null, req.user.id], c))!;
     await saveLines(c, ind.id, siteId, ls);
-    if (req.body.submit !== false) await submitIndent(c, ind, req.user);
+    if (local) {
+      await c.query(`UPDATE indents SET status='APPROVED' WHERE id=$1`, [ind.id]);
+      await c.query(`INSERT INTO indent_approvals(indent_id,stage,action,comment,user_id) VALUES ($1,$2,'SUBMIT','Bought locally, no approval needed',$3)`, [ind.id, req.user.role, req.user.id]);
+    } else if (req.body.submit !== false) await submitIndent(c, ind, req.user);
     return { id: ind.id, indent_no: ind.indent_no };
   });
   res.status(201).json(out);

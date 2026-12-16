@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { siteLabel } from '../lib/format';
-import { useLookups } from '../lib/hooks';
+import { useLookups, type Lookups } from '../lib/hooks';
 import { addDays, isoDate, today } from '../lib/format';
 import { Icon } from './ui';
 
@@ -11,7 +11,7 @@ interface Props {
   set: (p: Record<string, string | undefined>) => void;
   show: Slicer[];
   extra?: React.ReactNode;
-  /** offer only milk in the item list */
+  /** for milk pages: only milk items, and only customers, sites and vendors with a milk supply mapped */
   milkOnly?: boolean;
   /** days past today that periods run to, for things dated ahead such as milk needed tomorrow */
   ahead?: number;
@@ -27,12 +27,46 @@ export function defaultRange(days = 30, ahead = 0) {
   return { from: addDays(today(), -(days - 1)), to: addDays(today(), ahead) };
 }
 
+/** Each list offers only what is mapped to the sites this person can see and to the other filters chosen:
+ *  customers and regions that have such a site, vendors who deliver there, and the items those vendors supply.
+ *  What is already chosen always stays in its list. */
+function filterOptions(lk: Lookups | null, v: Record<string, string>, milk?: boolean) {
+  if (!lk) return { regions: [], clients: [], sites: [], vendors: [], items: [], goodsTypes: [] };
+  const is = (id: number, chosen?: string) => String(id) === chosen;
+  const any = (id: number, chosen?: string) => !chosen || is(id, chosen);
+  const milkIds = new Set(lk.items.filter((i) => i.is_milk).map((i) => i.id));
+  const shops = (x: Lookups['vendors'][number]) => x.vendor_type === 'LOCAL_MARKET';
+  const sellsMilk = (x: Lookups['vendors'][number]) => x.item_ids.some((i) => milkIds.has(i));
+  const suppliers = lk.vendors.filter((x) => !shops(x) && (!milk || (x.site_ids.length > 0 && sellsMilk(x))));
+  // a vendor with no sites listed delivers to every site, except on milk pages, which go by the mapping alone
+  const delivers = (x: Lookups['vendors'][number], siteId: number) => (!milk && !x.site_ids.length) || x.site_ids.includes(siteId);
+  const vendor = lk.vendors.find((x) => is(x.id, v.vendor_id));
+  const reach = lk.sites.filter((s) => (!milk || suppliers.some((x) => delivers(x, s.id))) && (!vendor || shops(vendor) || delivers(vendor, s.id)));
+  const regionSites = reach.filter((s) => any(s.region_id, v.region_id));
+  const clientSites = regionSites.filter((s) => any(s.client_id, v.client_id));
+  const here = clientSites.filter((s) => any(s.id, v.site_id));
+  const around = lk.sites.filter((s) => any(s.region_id, v.region_id) && any(s.client_id, v.client_id) && any(s.id, v.site_id));
+  const serving = suppliers.filter((x) => around.some((s) => delivers(x, s.id)));
+  const from = vendor && !shops(vendor) ? [vendor] : suppliers.filter((x) => here.some((s) => delivers(x, s.id)));
+  const supplied = new Set(from.flatMap((x) => x.item_ids));
+  const mapped = lk.vendors.some((x) => x.item_ids.length > 0); // until products are mapped to vendors, every item is offered
+  const items = lk.items.filter((i) => is(i.id, v.item_id) || ((!milk || i.is_milk) && (!mapped || supplied.has(i.id))));
+  return {
+    regions: lk.regions.filter((r) => is(r.id, v.region_id) || reach.some((s) => s.region_id === r.id)),
+    clients: lk.clients.filter((c) => is(c.id, v.client_id) || regionSites.some((s) => s.client_id === c.id)),
+    sites: lk.sites.filter((s) => is(s.id, v.site_id) || clientSites.includes(s)),
+    vendors: lk.vendors.filter((x) => is(x.id, v.vendor_id) || shops(x) || serving.includes(x)),
+    items: items.filter((i) => is(i.id, v.item_id) || !v.category || i.category === v.category),
+    goodsTypes: lk.goods_types.filter((g) => g.code === v.category || items.some((i) => i.category === g.code)),
+  };
+}
+
 export function SliceBar({ values: v, set, show, extra, milkOnly, ahead = 0 }: Props) {
   const lk = useLookups();
   const [open, setOpen] = useState(false);
   const has = (s: Slicer) => show.includes(s);
-  const clients = (lk?.clients ?? []).filter((c) => !v.region_id || lk?.sites.some((s) => s.client_id === c.id && String(s.region_id) === v.region_id));
-  const sites = (lk?.sites ?? []).filter((s) => (!v.region_id || String(s.region_id) === v.region_id) && (!v.client_id || String(s.client_id) === v.client_id));
+  const opts = filterOptions(lk, v, milkOnly);
+  const { clients, sites } = opts;
   const active = ['region_id', 'client_id', 'site_id', 'category', 'item_id', 'vendor_id', 'warehouse_id'].filter((k) => v[k]).length;
   const end = addDays(today(), ahead);
   const monthStart = isoDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
@@ -46,7 +80,7 @@ export function SliceBar({ values: v, set, show, extra, milkOnly, ahead = 0 }: P
         {has('region') && (
           <select className="input" value={v.region_id ?? ''} aria-label="Region" onChange={(e) => set({ region_id: e.target.value, client_id: undefined, site_id: undefined })}>
             <option value="">All regions</option>
-            {lk?.regions.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            {opts.regions.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
           </select>
         )}
         {has('client') && (
@@ -70,19 +104,19 @@ export function SliceBar({ values: v, set, show, extra, milkOnly, ahead = 0 }: P
         {has('category') && (
           <select className="input" value={v.category ?? ''} aria-label="Goods type" onChange={(e) => set({ category: e.target.value, item_id: undefined })}>
             <option value="">All goods</option>
-            {lk?.goods_types.map((g) => <option key={g.code} value={g.code}>{g.name}</option>)}
+            {opts.goodsTypes.map((g) => <option key={g.code} value={g.code}>{g.name}</option>)}
           </select>
         )}
         {has('item') && (
           <select className="input" value={v.item_id ?? ''} aria-label="Item" onChange={(e) => set({ item_id: e.target.value })}>
             <option value="">All items</option>
-            {lk?.items.filter((i) => !milkOnly || i.is_milk).filter((i) => !v.category || i.category === v.category).map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+            {opts.items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
           </select>
         )}
         {has('vendor') && (
           <select className="input" value={v.vendor_id ?? ''} aria-label="Vendor" onChange={(e) => set({ vendor_id: e.target.value })}>
             <option value="">All vendors</option>
-            {lk?.vendors.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            {opts.vendors.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </select>
         )}
         {has('dates') && (

@@ -135,43 +135,45 @@ test('vendors are mapped to sites, and milk is only for today or tomorrow', asyn
   await call(`/vendors/${local.data.id}`, { method: 'PUT', body: { active: false } });
 });
 
-test('buy locally: no approval, then its own GRN with stock, bill, payment and photo', async () => {
+test('buy locally: an approved milk indent, then the ordinary site GRN', async () => {
   const lk = (await call('/lookups')).data;
   const [site, other] = lk.sites;
-  const shop = lk.vendors[0];
   const milk = lk.items.find((i: any) => i.is_milk);
   const dry = lk.items.find((i: any) => !i.is_milk);
+  const local = lk.vendors.find((v: any) => v.vendor_type === 'LOCAL_MARKET');
+  const regular = lk.vendors.find((v: any) => v.vendor_type === 'REGULAR');
   const sup = await makeUser('SUPERVISOR', { site_ids: [site.id] });
-  const raise = (site_id: number) => call('/local-purchases/indents', { token: sup, body: { site_id, lines: [{ item_id: milk.id, qty_requested: 4 }, { item_id: dry.id, qty_requested: 2 }] } });
-  const stock = async () => Number((await db.query('SELECT COALESCE(SUM(qty),0) q FROM stock_ledger WHERE site_id=$1 AND item_id=$2', [site.id, dry.id])).rows[0].q);
+  const buy = (site_id: number, item_id = milk.id, token = sup) => call('/milk/indents', { token, body: { local: true, site_id, lines: [{ item_id, qty: 4 }] } });
+  const stock = async () => Number((await db.query('SELECT COALESCE(SUM(qty),0) q FROM stock_ledger WHERE site_id=$1 AND item_id=$2', [site.id, milk.id])).rows[0].q);
 
-  assert.equal((await raise(other.id)).status, 403);
-  const ind = await raise(site.id);
+  assert.equal((await buy(other.id)).status, 403);
+  assert.equal((await buy(site.id, dry.id)).status, 400, 'milk only');
+  assert.equal((await buy(site.id, milk.id, await makeUser('FINANCE'))).status, 403);
+  const ind = await buy(site.id);
   assert.equal(ind.status, 201, JSON.stringify(ind.data));
+  const row = (await call(`/milk/indents?status=APPROVED&from=${day(0)}&to=${day(0)}`, { token: sup })).data.find((x: any) => x.id === ind.data.id);
+  assert.deepEqual([row.status, row.vendor_name], ['APPROVED', 'Local Vendor']);
   const detail = async () => (await call(`/indents/${ind.data.id}`, { token: sup })).data;
   let d = await detail();
-  assert.deepEqual([d.kind, d.status, d.chain.length, d.permissions.canReceive], ['LOCAL', 'APPROVED', 0, true]);
-  assert.ok((await call('/local-purchases/indents', { token: sup })).data.some((x: any) => x.id === ind.data.id));
-  assert.ok(!(await call('/indents', { token: sup })).data.some((x: any) => x.id === ind.data.id), 'kept out of the approval list');
-  assert.equal((await call(`/indents/${ind.data.id}/receive`, { body: { vendor_id: shop.id, lines: [{ indent_line_id: d.lines[0].id, qty: 1 }] } })).status, 400);
+  assert.deepEqual([d.kind, d.bought_locally, d.chain.length, d.permissions.canReceive], ['MILK', true, 0, true]);
 
-  const receive = (lines: any[], more = {}) => call(`/local-purchases/indents/${ind.data.id}/receive`, { token: sup, body: { payment_mode: 'CASH', lines, ...more } });
-  assert.equal((await receive([{ item_id: dry.id, qty: 1 }])).status, 400, 'a rate is needed');
-  assert.equal((await receive([{ item_id: 999999, qty: 1, rate: 1 }])).status, 400);
+  const receive = (line: any, more = {}) => call(`/indents/${ind.data.id}/receive`, { token: sup, body: { vendor_id: local.id, lines: [{ indent_line_id: d.lines[0].id, ...line }], ...more } });
+  assert.equal((await receive({ qty: 1 })).status, 400, 'a rate is needed');
+  assert.equal((await receive({ qty: 1, rate: 50 }, { vendor_id: regular.id })).status, 400, 'only from Local Vendor');
+  assert.equal((await receive({ qty: 1, rate: 50 }, { payment_mode: 'BARTER' })).status, 400);
   const before = await stock();
-  const grn = await receive([{ item_id: dry.id, qty: 1, rate: 50 }], { photos: ['data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1]).toString('base64')] });
+  const paid = async (id: number) => (await db.query(`SELECT b.amount::float a, b.tax_amount::float t, COALESCE((SELECT SUM(amount) FROM vendor_payments p WHERE p.bill_id=b.id),0)::float p FROM vendor_bills b WHERE site_receipt_id=$1`, [id])).rows[0];
+  const grn = await receive({ qty: 1, rate: 50 }, { payment_mode: 'UPI' });
   assert.equal(grn.status, 201, JSON.stringify(grn.data));
   assert.equal(await stock(), before + 1);
+  assert.deepEqual(await paid(grn.data.id), { a: 50, t: 0, p: 50 });
+  assert.equal((await detail()).status, 'PARTIAL');
+  const later = await receive({ qty: 3, rate: 60 }, { payment_mode: 'CREDIT' });
+  assert.deepEqual(await paid(later.data.id), { a: 180, t: 0, p: 0 });
   d = await detail();
-  assert.equal(d.status, 'PARTIAL');
-  assert.equal(d.local_purchases[0].photos.length, 1);
-  assert.equal(d.local_purchases[0].vendor_name, 'Local Vendor');
-  const bill = (await db.query(`SELECT b.amount, (SELECT SUM(amount) FROM vendor_payments p WHERE p.bill_id=b.id) paid FROM vendor_bills b WHERE lp_id=$1`, [grn.data.id])).rows[0];
-  assert.deepEqual([Number(bill.amount), Number(bill.paid)], [50, 50]);
-  assert.equal((await receive([{ item_id: dry.id, qty: 1, rate: 50 }, { item_id: milk.id, qty: 4, rate: 60 }])).status, 201);
-  assert.equal((await detail()).status, 'FULFILLED');
-  assert.equal((await receive([{ item_id: dry.id, qty: 1, rate: 50 }])).status, 400);
-  for (const key of ['indents', 'milk_indents', 'local_purchase']) assert.equal((await call(`/reports/${key}`)).status, 200, key);
+  assert.deepEqual([d.status, d.site_receipts.length, d.site_receipts[0].vendor_name], ['FULFILLED', 2, 'Local Vendor']);
+  const line = (await call('/reports/milk_indents?detail=true')).data.rows.find((x: any) => x.indent_no === ind.data.indent_no);
+  assert.deepEqual([line.vendor, Number(line.purchase_value)], ['Local Vendor', 230]);
 });
 
 test('the dashboard adds up indents and GRNs', async () => {

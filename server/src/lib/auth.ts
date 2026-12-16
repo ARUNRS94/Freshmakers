@@ -127,9 +127,9 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
 export const hasAccess = (user: AuthUser, module: ModuleKey, level: Level = 'view') =>
   user.role === 'ADMIN' || !!user.access[module]?.[level];
 
-/** Milk indents and local indents have their own access, separate from every other indent */
-export const canSeeIndent = (user: AuthUser, kind: string) => hasAccess(user, kind === 'MILK' ? 'milk_indents' : kind === 'LOCAL' ? 'local_purchases' : 'indents');
-/** The kinds of indent someone sees in lists, alerts and the dashboard, for `i.kind = ANY(…)`. Local ones stay on the Buy locally pages. */
+/** Milk indents have their own access, separate from every other indent */
+export const canSeeIndent = (user: AuthUser, kind: string) => hasAccess(user, kind === 'MILK' ? 'milk_indents' : 'indents');
+/** The kinds of indent someone sees in lists, alerts and the dashboard, for `i.kind = ANY(…)`. */
 export const indentKinds = (user: AuthUser) => ['GENERAL', 'MILK'].filter((k) => canSeeIndent(user, k));
 
 export const need =

@@ -25,8 +25,8 @@ export default function IndentDetail() {
 
   if (loading && !d) return <Spinner />;
   if (!d) return <ErrorBox>{error}</ErrorBox>;
-  // milk and local indents open under their own pages, whichever link led here
-  const base = d.kind === 'MILK' ? '/milk' : d.kind === 'LOCAL' ? '/local-purchases' : '/indents';
+  // milk opens under its own page, whichever link led here
+  const base = d.kind === 'MILK' ? '/milk' : '/indents';
   if (!pathname.startsWith(`${base}/`)) return <Navigate to={`${base}/${id}`} replace />;
 
   const act = async (action: string, body: any = {}) => {
@@ -46,7 +46,7 @@ export default function IndentDetail() {
   };
 
   const milk = d.kind === 'MILK';
-  const local = d.kind === 'LOCAL';
+  const local: boolean = d.bought_locally;
   // milk shows as litres and millilitres
   const qty = (v: unknown, uom?: string) => (milk && v !== null && v !== undefined ? litres(v) : plainQty(v, uom));
   const milkPdf = () => milkListPdf([{ ...d, approved_by_name: d.approvals.filter((a: any) => a.action === 'APPROVE').pop()?.user_name,
@@ -58,12 +58,12 @@ export default function IndentDetail() {
 
   return (
     <>
-      <PageHeader back={base} title={<>{d.indent_no} <Badge>{indentStatus(d.status)}</Badge> <Badge tone={d.route === 'DIRECT' ? 'teal' : 'blue'}>{local ? 'Bought locally' : d.route === 'DIRECT' ? 'Direct from vendor' : 'Via warehouse'}</Badge></>} subtitle={`${d.site_name} · ${d.client_name}`}
+      <PageHeader back={milk ? `/milk?status=ALL&day=${d.required_date}` : base} title={<>{d.indent_no} <Badge>{indentStatus(d.status)}</Badge> <Badge tone={d.route === 'DIRECT' ? 'teal' : 'blue'}>{local ? 'Bought locally' : d.route === 'DIRECT' ? 'Direct from vendor' : 'Via warehouse'}</Badge></>} subtitle={`${d.site_name} · ${d.client_name}`}
         actions={<>
           {d.status === 'DRAFT' && <Link className="btn btn-ghost" to={`${base}/${id}/edit`}>Edit</Link>}
           {d.status === 'DRAFT' && <button className="btn" disabled={busy} onClick={() => act('submit')}>Submit</button>}
           {milk && ['APPROVED', 'PARTIAL', 'FULFILLED', 'CLOSED'].includes(d.status) && <button className="btn btn-ghost" onClick={milkPdf}>PDF</button>}
-          {d.permissions.canReceive && <button className="btn" onClick={() => nav(`${base}/${id}/receive`)}>{local ? 'Record local GRN' : 'Record site GRN'}</button>}
+          {d.permissions.canReceive && <button className="btn" onClick={() => nav(`${base}/${id}/receive`)}>Record site GRN</button>}
           {d.permissions.canFulfil && <>
             <button className="btn" onClick={() => nav(`/dispatches/new?indent_id=${id}`)}>Create DC</button>
             <button className="btn btn-ghost" onClick={() => nav(`/local-purchases/against-indent?indent_id=${id}&site_id=${d.site_id}`)}>Local purchase</button>
@@ -77,7 +77,7 @@ export default function IndentDetail() {
           <Stat label="Required by">{fmtDate(d.required_date)}</Stat>
           <Stat label="Raised">{fmtDate(d.indent_date)} · {d.created_by_name}</Stat>
           {milk ? <Stat label="Vendor">{d.vendor_name ?? ([...new Set((d.site_receipts ?? []).map((r: any) => r.vendor_name))].join(', ') || (d.site_vendors ?? []).map((v: any) => v.name).join(' or ') || 'Chosen on delivery')}</Stat> : <Stat label="Priority"><Badge>{d.priority}</Badge></Stat>}
-          <Stat label="Awaiting">{d.current_stage ? ROLE_LABEL[d.current_stage] : isOpen ? (local ? 'Local GRN' : milk ? 'Delivery (site GRN)' : 'Supply Chain (fulfilment)') : '—'}</Stat>
+          <Stat label="Awaiting">{d.current_stage ? ROLE_LABEL[d.current_stage] : isOpen ? (local ? 'Site GRN' : milk ? 'Delivery (site GRN)' : 'Supply Chain (fulfilment)') : '—'}</Stat>
         </div>
         <div className="chain" style={{ marginTop: '1rem' }}>
           {stages.map((s, i) => (
@@ -87,7 +87,7 @@ export default function IndentDetail() {
             </span>
           ))}
           {stages.length > 0 && <span className="arrow">›</span>}
-          <span className={`step ${['FULFILLED', 'CLOSED'].includes(d.status) ? 'done' : isOpen ? 'current' : ''}`}>{local ? 'Local GRN' : milk ? 'Site GRN' : 'SCM fulfilment'}</span>
+          <span className={`step ${['FULFILLED', 'CLOSED'].includes(d.status) ? 'done' : isOpen ? 'current' : ''}`}>{milk || local ? 'Site GRN' : 'SCM fulfilment'}</span>
         </div>
         {d.notes && <p className="muted" style={{ marginTop: '.75rem' }}>{d.notes}</p>}
       </Card>
@@ -155,7 +155,7 @@ export default function IndentDetail() {
             {d.dispatches.map((x: any) => <li key={`d${x.id}`}><span className="tl-dot" /><div><Link to={`/dispatches/${x.id}`}>{x.dispatch_no}</Link> dispatch · {fmtDate(x.dispatch_date)} <Badge>{x.status}</Badge></div></li>)}
             {d.local_purchases.map((x: any) => <li key={`l${x.id}`}><span className="tl-dot" /><div>{x.lp_no} bought from {x.vendor_name} · {fmtDateAt(x.purchase_date, x.purchase_time)} <PhotoButton base={`/local-purchases/${x.id}`} ids={x.photos} /></div></li>)}
             {d.purchase_orders.map((x: any) => <li key={`p${x.id}`}><span className="tl-dot" /><div><Link to={`/purchase-orders/${x.id}`}>{x.po_no}</Link> PO · {fmtDate(x.po_date)} <Badge>{x.status}</Badge></div></li>)}
-            {!d.dispatches.length && !d.local_purchases.length && !d.purchase_orders.length && <li className="muted">Nothing fulfilled yet</li>}
+            {!d.dispatches.length && !d.local_purchases.length && !d.purchase_orders.length && <li className="muted">{d.site_receipts?.length ? 'Received on the site GRN below' : 'Nothing fulfilled yet'}</li>}
           </ul>
           <div className="row gap" style={{ marginTop: '1rem' }}>
             {canCancel && <button className="btn btn-ghost btn-sm" onClick={() => setDialog('cancel')}>Cancel indent</button>}
@@ -165,7 +165,7 @@ export default function IndentDetail() {
       </div>
 
       {d.site_receipts?.length > 0 && (
-        <Card title="Site GRNs (direct from vendor)" pad={false}>
+        <Card title={local ? 'Site GRNs' : 'Site GRNs (direct from vendor)'} pad={false}>
           <div className="dt-scroll">
             <table className="table">
               <thead><tr><th>GRN</th><th>Received</th><th>Vendor</th><th /></tr></thead>

@@ -5,11 +5,14 @@ import { useApi, useLookups, useSite, useUnsavedWarning } from '../lib/hooks';
 import { addDays, fmtDate, litres, serves, supplies, today } from '../lib/format';
 import { Card, ErrorBox, Icon, PageHeader, Spinner, useToast } from '../components/ui';
 import { Field, Input } from '../components/Form';
+import { useAuth } from '../lib/auth';
 import { Seg, SiteSelect } from '../components/QuickEntry';
 import { LitreText } from '../components/LitreText';
 
-/** Daily milk order for one site: add each milk from the list, then its quantity */
-export default function MilkForm() {
+/** Daily milk order for one site: add each milk from the list, then its quantity.
+ *  With `local` it is bought from a nearby shop today: no approval, and its GRN is next. */
+export default function MilkForm({ local }: { local?: boolean }) {
+  const canReceive = useAuth().allowed('dispatch_receive', 'edit');
   const { id } = useParams();
   const nav = useNavigate();
   const toast = useToast();
@@ -17,7 +20,7 @@ export default function MilkForm() {
   const [siteOverride, setSiteOverride] = useState('');
   const [siteId, chooseSite] = useSite(siteOverride);
   const tomorrow = addDays(today(), 1);
-  const [day, setDay] = useState(tomorrow);
+  const [day, setDay] = useState(local ? today() : tomorrow);
   const [rows, setRows] = useState<{ id: number; q: string }[]>([]); // in the order they were added
   const [notes, setNotes] = useState('');
   const [plan, setPlan] = useState<Record<number, any>>({});
@@ -69,6 +72,11 @@ export default function MilkForm() {
     if (empty) return fail(`Enter a quantity for ${empty.p.name}, or remove it`);
     setBusy(true);
     try {
+      if (local) {
+        const r = await api<{ id: number; indent_no: string }>('/milk/indents', { body: { local: true, site_id: Number(siteId), notes, lines: picked.map((r) => ({ item_id: r.p.id, qty: Number(r.q) })) } });
+        toast(`${r.indent_no} added to Milk indents as approved`);
+        return nav(submit ? `/milk/${r.id}/receive` : `/milk?status=ALL&day=${today()}`);
+      }
       const body = { site_id: Number(siteId), required_date: day, notes, submit, lines: picked.map((r) => ({ item_id: r.p.id, qty: Number(r.q) })) };
       const r = id ? (await api(`/milk/indents/${id}`, { method: 'PUT', body }), { id }) : await api<{ id: number }>('/milk/indents', { body });
       toast(submit ? 'Milk indent sent to the Ops Head' : 'Draft saved');
@@ -82,15 +90,17 @@ export default function MilkForm() {
   if (!lk) return <Spinner />;
   return (
     <>
-      <PageHeader title={id ? 'Edit milk indent' : 'New milk indent'} subtitle="Select each milk you need and set its quantity." back="/milk" />
+      <PageHeader title={local ? 'Buy locally' : id ? 'Edit milk indent' : 'New milk indent'} back="/milk"
+        subtitle={local ? 'Milk bought from a nearby shop today. It is approved at once, and the site GRN is next.' : 'Select each milk you need and set its quantity.'} />
       <Card>
         <div className="stack" style={{ gap: '.75rem' }}>
           <ErrorBox>{err}</ErrorBox>
           <div className="entry-head">
             <div className="site"><SiteSelect value={siteId} disabled={!!id} onChange={(v) => { setSiteOverride(v); chooseSite(v); }} /></div>
-            <Seg label="Needed on" value={day} onChange={setDay} options={[{ value: today(), label: 'Today' }, { value: tomorrow, label: 'Tomorrow' }]} />
+            {local ? <div className="input input-static" style={{ width: 'auto' }} aria-label="Bought from">Local Vendor</div>
+              : <Seg label="Needed on" value={day} onChange={setDay} options={[{ value: today(), label: 'Today' }, { value: tomorrow, label: 'Tomorrow' }]} />}
           </div>
-          {siteId && milk.length > 0 && (
+          {!local && siteId && milk.length > 0 && (
             <div className="alert-box info">{vendorText ? <>Vendor for this indent: <strong>{vendorText}</strong></> : 'No vendor is mapped to this site, so the vendor is chosen when the milk arrives.'}</div>
           )}
           {same.length > 0 && (
@@ -131,13 +141,18 @@ export default function MilkForm() {
               )}
             </>
           )}
-          <Field label="Note (optional)"><Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Delivery time, event…" /></Field>
+          <Field label="Note (optional)"><Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={local ? 'Why it was bought locally, shop name…' : 'Delivery time, event…'} /></Field>
         </div>
       </Card>
       <div className="action-bar">
         <span className="small grow"><strong>Total {litres(total)}</strong> <span className="muted">· {picked.length} {picked.length === 1 ? 'product' : 'products'}</span></span>
-        <button className="btn btn-ghost" disabled={busy} onClick={() => save(false)}>Save draft</button>
-        <button className="btn" disabled={busy} onClick={() => save(true)}>{busy ? 'Saving…' : 'Submit indent'}</button>
+        {local ? <>
+          <button className={`btn ${canReceive ? 'btn-ghost' : ''}`} disabled={busy} onClick={() => save(false)}>{canReceive ? 'Save, GRN later' : 'Save'}</button>
+          {canReceive && <button className="btn" disabled={busy} onClick={() => save(true)}>{busy ? 'Saving…' : 'Continue to GRN'}</button>}
+        </> : <>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => save(false)}>Save draft</button>
+          <button className="btn" disabled={busy} onClick={() => save(true)}>{busy ? 'Saving…' : 'Submit indent'}</button>
+        </>}
       </div>
     </>
   );

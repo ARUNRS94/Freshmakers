@@ -25,8 +25,6 @@ const DispatchForm = page(() => import('./pages/DispatchForm'));
 const DispatchDetail = page(() => import('./pages/DispatchDetail'));
 const LocalPurchases = page(() => import('./pages/LocalPurchases'));
 const LocalPurchaseForm = page(() => import('./pages/LocalPurchaseForm'));
-const BuyLocally = page(() => import('./pages/BuyLocally'));
-const LocalGrn = page(() => import('./pages/LocalGrn'));
 const StockCounts = page(() => import('./pages/StockCounts'));
 const Transfers = page(() => import('./pages/Transfers'));
 const Payables = page(() => import('./pages/Payables'));
@@ -71,7 +69,8 @@ export default function App() {
         <Route path="indents/:id" element={<IndentDetail />} />
         <Route path="indents/:id/receive" element={<SiteGrnForm />} />
         <Route path="milk" element={<MilkIndents />} />
-        <Route path="milk/new" element={<MilkForm />} />
+        <Route path="milk/new" element={<MilkForm key="new" />} />
+        <Route path="milk/local" element={<MilkForm key="local" local />} />
         <Route path="milk/:id/edit" element={<MilkForm />} />
         <Route path="milk/:id" element={<IndentDetail />} />
         <Route path="milk/:id/receive" element={<SiteGrnForm />} />
@@ -84,10 +83,8 @@ export default function App() {
         <Route path="dispatches/new" element={<DispatchForm />} />
         <Route path="dispatches/:id" element={<DispatchDetail />} />
         <Route path="local-purchases" element={<LocalPurchases />} />
-        <Route path="local-purchases/new" element={<BuyLocally />} />
+        <Route path="local-purchases/new" element={<Navigate to="/milk/local" replace />} />
         <Route path="local-purchases/against-indent" element={<LocalPurchaseForm />} />
-        <Route path="local-purchases/:id" element={<IndentDetail />} />
-        <Route path="local-purchases/:id/receive" element={<LocalGrn />} />
         <Route path="stock-counts" element={<StockCounts />} />
         <Route path="transfers" element={<Transfers />} />
         <Route path="finance/payables" element={<Payables />} />
