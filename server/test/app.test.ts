@@ -176,6 +176,24 @@ test('buy locally: an approved milk indent, then the ordinary site GRN', async (
   assert.deepEqual([line.vendor, Number(line.purchase_value)], ['Local Vendor', 230]);
 });
 
+test('buy locally, local purchases and milk indents are separate access', async () => {
+  const lk = (await call('/lookups')).data;
+  const site = lk.sites[0];
+  const milk = lk.items.find((i: any) => i.is_milk);
+  const raiser = await makeUser('MANAGER', { site_ids: [site.id] });
+  const saved = (await db.query(`SELECT module, can_view, can_edit FROM role_access WHERE role='MANAGER' AND module IN ('buy_locally','local_purchases','milk_indents')`)).rows;
+  const put = (access: object) => call('/roles/MANAGER/access', { method: 'PUT', body: { access } });
+  const raise = async (local: boolean) => (await call('/milk/indents', { token: raiser, body: { local, site_id: site.id, required_date: day(1), submit: false, lines: [{ item_id: milk.id, qty: 1 }] } })).status;
+  const history = async () => (await call('/local-purchases', { token: raiser })).status;
+
+  assert.deepEqual([await raise(true), await raise(false), await history()], [201, 201, 200], 'the defaults');
+  await put({ buy_locally: { edit: false } });
+  assert.deepEqual([await raise(true), await raise(false), await history()], [403, 201, 200]);
+  await put({ buy_locally: { edit: true }, local_purchases: { view: false, edit: false }, milk_indents: { view: true, edit: false } });
+  assert.deepEqual([await raise(true), await raise(false), await history()], [201, 403, 403]);
+  await put(Object.fromEntries(saved.map((x) => [x.module, { view: x.can_view, edit: x.can_edit }])));
+});
+
 test('the dashboard adds up indents and GRNs', async () => {
   const lk = (await call('/lookups')).data;
   const milk = lk.items.find((i: any) => i.is_milk);

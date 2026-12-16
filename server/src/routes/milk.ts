@@ -62,9 +62,9 @@ async function saveLines(c: PoolClient, indentId: number, siteId: number, ls: { 
 }
 
 /** A milk order for a site. With `local` it is bought from a nearby shop today: approved at once, under Local Vendor */
-r.post('/milk/indents', need('milk_indents'), async (req, res) => {
+r.post('/milk/indents', need('milk_indents', 'view'), async (req, res) => {
   const local = req.body.local === true;
-  if (local && !hasAccess(req.user, 'local_purchases', 'edit')) throw forbidden('You do not have access to buy locally');
+  if (!hasAccess(req.user, local ? 'buy_locally' : 'milk_indents', 'edit')) throw forbidden(`You do not have access to ${local ? 'buy locally' : 'raise milk indents'}`);
   const siteId = must(num(req.body.site_id), 'Site');
   assertSite(req.user, siteId);
   const out = await tx(async (c) => {

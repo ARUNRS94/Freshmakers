@@ -63,7 +63,7 @@ export default function MilkIndents() {
       <PageHeader title="Milk indents" subtitle="Daily milk orders from sites, approved by the Ops Head, then delivered by the vendor straight to the site"
         actions={<>
           {!pending && <button className="btn btn-ghost" disabled={!ready.length} title={ready.length ? undefined : 'No approved milk indents for this day'} onClick={() => pdf(ready)}><Icon name="download" size={16} /> Approved list PDF</button>}
-          {allowed('milk_indents', 'edit') && allowed('local_purchases', 'edit') && <button className="btn btn-ghost" onClick={() => nav('/milk/local')}><Icon name="store" size={16} /> Buy locally</button>}
+          {allowed('buy_locally', 'edit') && <button className="btn btn-ghost" onClick={() => nav('/milk/local')}><Icon name="store" size={16} /> Buy locally</button>}
           {allowed('milk_indents', 'edit') && <button className="btn" onClick={() => nav('/milk/new')}><Icon name="plus" size={16} /> New milk indent</button>}
         </>} />
       <Tabs value={f.status} onChange={(status) => { setPicked(new Set()); set({ status }); }}
