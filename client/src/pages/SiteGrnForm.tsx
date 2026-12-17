@@ -21,6 +21,7 @@ export default function SiteGrnForm() {
   const [time, setTime] = useState(nowTime());
   const [mode, setMode] = useState('CASH');
   const [billNo, setBillNo] = useState('');
+  const [notes, setNotes] = useState('');
   const [vals, setVals] = useState<Record<number, { q: string; r: string }>>({});
   const [photos, setPhotos] = useState<string[]>([]);
   const [err, setErr] = useState('');
@@ -63,7 +64,7 @@ export default function SiteGrnForm() {
     if (unpriced) return setErr(`Enter the rate paid for ${unpriced.item_name}`);
     setBusy(true);
     try {
-      const r = await api<{ receipt_no: string }>(`/indents/${id}/receive`, { body: { vendor_id: Number(vendor), receipt_date: day, receipt_time: time, bill_no: billNo, photos, ...(local ? { payment_mode: mode } : {}),
+      const r = await api<{ receipt_no: string }>(`/indents/${id}/receive`, { body: { vendor_id: Number(vendor), receipt_date: day, receipt_time: time, bill_no: billNo, notes: notes.trim() || undefined, photos, ...(local ? { payment_mode: mode } : {}),
         lines: shown.filter((l: any) => Number(vals[l.id]?.q) > 0).map((l: any) => ({ indent_line_id: l.id, qty: Number(vals[l.id].q), ...(needsRate(l) ? { rate: Number(vals[l.id].r || 0) } : {}) })) } });
       toast(`${r.receipt_no} saved. Stock added to the site.`);
       nav(page);
@@ -92,6 +93,7 @@ export default function SiteGrnForm() {
             <Field label="GRN time" required hint="When the goods arrived"><Input type="time" value={time} onChange={(e) => setTime(e.target.value)} /></Field>
             <Field label="Vendor bill / delivery note no."><Input value={billNo} onChange={(e) => setBillNo(e.target.value)} /></Field>
           </div>
+          <Field label="Remarks / notes" hint="Optional: short supply, damage, who delivered…"><textarea className="input" rows={2} maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
           {local && <div className="entry-head"><span className="muted small">Paid by</span><Seg label="Payment" value={mode} onChange={setMode} options={PAY_MODES} /></div>}
           <PhotoInput value={photos} onChange={setPhotos} />
           {askRate && !local && <div className="alert-box info small">{chosen?.name} has no agreed rate for {shown.filter(needsRate).map((l) => l.item_name).join(', ')}, so enter the rate on the bill. Adding it in Vendor rates fills it in next time.</div>}

@@ -168,13 +168,14 @@ export default function IndentDetail() {
         <Card title={local ? 'Site GRNs' : 'Site GRNs (direct from vendor)'} pad={false}>
           <div className="dt-scroll">
             <table className="table">
-              <thead><tr><th>GRN</th><th>Received</th><th>Vendor</th><th /></tr></thead>
+              <thead><tr><th>GRN</th><th>Received</th><th>Vendor</th><th>Remarks</th><th /></tr></thead>
               <tbody>
                 {d.site_receipts.map((r: any) => (
                   <tr key={r.id}>
                     <td className="td-primary" data-label="GRN">{r.receipt_no}</td>
                     <td data-label="Received">{fmtDateAt(r.receipt_date, r.receipt_time)}</td>
                     <td data-label="Vendor">{r.vendor_name}</td>
+                    <td data-label="Remarks" style={{ whiteSpace: 'pre-wrap' }}>{r.notes ?? <span className="muted">—</span>}</td>
                     <td><PhotoButton base={`/site-receipts/${r.id}`} ids={r.photos} /> <button className="btn btn-ghost btn-sm" onClick={() => api(`/site-receipts/${r.id}`).then(siteGrnPdf)}>PDF</button></td>
                   </tr>
                 ))}

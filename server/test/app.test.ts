@@ -169,7 +169,7 @@ test('buy locally: an approved milk indent, then the ordinary site GRN', async (
   assert.equal((await receive({ qty: 1, rate: 50 }, { payment_mode: 'BARTER' })).status, 400);
   const before = await stock();
   const paid = async (id: number) => (await db.query(`SELECT b.amount::float a, b.tax_amount::float t, COALESCE((SELECT SUM(amount) FROM vendor_payments p WHERE p.bill_id=b.id),0)::float p FROM vendor_bills b WHERE site_receipt_id=$1`, [id])).rows[0];
-  const grn = await receive({ qty: 1, rate: 50 }, { payment_mode: 'UPI' });
+  const grn = await receive({ qty: 1, rate: 50 }, { payment_mode: 'UPI', notes: '  Two pouches leaking  ' });
   assert.equal(grn.status, 201, JSON.stringify(grn.data));
   assert.equal(await stock(), before + 1);
   assert.deepEqual(await paid(grn.data.id), { a: 50, t: 0, p: 50 });
@@ -178,6 +178,8 @@ test('buy locally: an approved milk indent, then the ordinary site GRN', async (
   assert.deepEqual(await paid(later.data.id), { a: 180, t: 0, p: 0 });
   d = await detail();
   assert.deepEqual([d.status, d.site_receipts.length, d.site_receipts[0].vendor_name], ['FULFILLED', 2, 'Local Vendor']);
+  assert.deepEqual(d.site_receipts.map((x: any) => x.notes), ['Two pouches leaking', null], 'remarks are kept, trimmed');
+  assert.equal((await call(`/site-receipts/${grn.data.id}`, { token: sup })).data.notes, 'Two pouches leaking');
   const line = (await call('/reports/milk_indents?detail=true')).data.rows.find((x: any) => x.indent_no === ind.data.indent_no);
   assert.deepEqual([line.vendor, Number(line.purchase_value)], ['Local Vendor', 230]);
 });

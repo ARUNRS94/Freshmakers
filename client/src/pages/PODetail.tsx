@@ -21,6 +21,7 @@ export default function PODetail() {
   const [inv, setInv] = useState('');
   const [grnDate, setGrnDate] = useState(today());
   const [grnTime, setGrnTime] = useState(nowTime());
+  const [grnNotes, setGrnNotes] = useState('');
   const [photos, setPhotos] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -49,11 +50,12 @@ export default function PODetail() {
   const openGrn = () => {
     setRecv(Object.fromEntries(d.lines.map((l: any) => [l.id, { q: String(Math.max(0, l.qty_ordered - l.qty_received)), r: '', b: '', e: '' }])));
     setPhotos([]);
+    setGrnNotes('');
     setGrnTime(nowTime());
     setGrnOpen(true);
   };
   const postGrn = async () => {
-    const ok = await run(() => api(`/purchase-orders/${id}/grn`, { body: { vendor_invoice_no: inv, grn_date: grnDate, grn_time: grnTime, photos,
+    const ok = await run(() => api(`/purchase-orders/${id}/grn`, { body: { vendor_invoice_no: inv, grn_date: grnDate, grn_time: grnTime, notes: grnNotes.trim() || undefined, photos,
       lines: Object.entries(recv).map(([pl, v]) => ({ po_line_id: Number(pl), qty_received: Number(v.q || 0), qty_rejected: Number(v.r || 0), batch_no: v.b, expiry_date: v.e || undefined })) } }), 'Goods received, stock and vendor bill updated');
     if (ok) setGrnOpen(false);
   };
@@ -95,6 +97,7 @@ export default function PODetail() {
           { key: 'grn_date', label: 'Date', render: (g) => fmtDateAt(g.grn_date, g.grn_time) },
           { key: 'vendor_invoice_no', label: 'Vendor invoice' },
           { key: 'lines', label: 'Items', render: (g) => (g.lines ?? []).map((l: any) => `${l.item_name}: ${l.qty_received}${l.qty_rejected ? ` (+${l.qty_rejected} rejected)` : ''}`).join(', ') },
+          { key: 'notes', label: 'Remarks', render: (g) => g.notes ?? <span className="muted">—</span> },
           { key: 'created_by_name', label: 'By' },
           { key: 'photos', label: 'Photos', value: (g) => g.photos?.length || '', render: (g) => <PhotoButton base={`/grns/${g.id}`} ids={g.photos} /> },
           { key: 'pdf', label: '', value: () => '', render: (g) => <button className="btn btn-ghost btn-sm" onClick={() => api(`/grns/${g.id}`).then(grnPdf)}>PDF</button> },
@@ -109,6 +112,7 @@ export default function PODetail() {
           <Field label="Received on"><Input type="date" max={today()} value={grnDate} onChange={(e) => setGrnDate(e.target.value)} /></Field>
           <Field label="GRN time"><Input type="time" value={grnTime} onChange={(e) => setGrnTime(e.target.value)} /></Field>
         </div>
+        <Field label="Remarks / notes" hint="Optional: short supply, damage, who delivered…"><textarea className="input" rows={2} maxLength={1000} value={grnNotes} onChange={(e) => setGrnNotes(e.target.value)} /></Field>
         <PhotoInput value={photos} onChange={setPhotos} />
         <div className="dt-scroll">
           <table className="table">

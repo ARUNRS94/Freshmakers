@@ -99,7 +99,7 @@ r.get('/indents/:id', async (req, res) => {
     q(`SELECT id, po_no, po_date, status FROM purchase_orders WHERE indent_id=$1 ORDER BY id`, [ind.id]),
   ]);
   const ch = await chainFor(ind);
-  const receipts = await q(`SELECT r.id, r.receipt_no, r.receipt_date, r.receipt_time, v.name vendor_name, ARRAY(SELECT p.id FROM grn_photos p WHERE p.site_receipt_id=r.id ORDER BY p.id) photos FROM site_receipts r JOIN vendors v ON v.id=r.vendor_id
+  const receipts = await q(`SELECT r.id, r.receipt_no, r.receipt_date, r.receipt_time, r.notes, v.name vendor_name, ARRAY(SELECT p.id FROM grn_photos p WHERE p.site_receipt_id=r.id ORDER BY p.id) photos FROM site_receipts r JOIN vendors v ON v.id=r.vendor_id
                              WHERE r.indent_id=$1 ORDER BY r.id`, [ind.id]);
   const open = ['APPROVED', 'PARTIAL'].includes(ind.status);
   const canApprove = ind.status === 'PENDING' && (req.user.role === 'ADMIN' || req.user.role === ind.current_stage);
@@ -148,6 +148,9 @@ export const SITE_VENDORS = `(SELECT json_agg(json_build_object('id', mv.id, 'na
   FROM vendors mv JOIN vendor_sites ms ON ms.vendor_id=mv.id AND ms.site_id=i.site_id
   WHERE mv.active AND (NOT EXISTS (SELECT 1 FROM vendor_items mi WHERE mi.vendor_id=mv.id)
     OR EXISTS (SELECT 1 FROM vendor_items mi JOIN indent_lines ml ON ml.item_id=mi.item_id WHERE mi.vendor_id=mv.id AND ml.indent_id=i.id)))`;
+
+/** Free-text remarks on a GRN: trimmed, at most 1000 characters, none when blank */
+const remarks = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 1000) : null);
 
 /** Milk does not keep, so it is only ordered for today or tomorrow */
 export function checkMilkDay(day: string) {
@@ -248,7 +251,7 @@ r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
     const no = await nextDocNo('SGRN', c);
     const sr = await one<{ id: number }>(
       `INSERT INTO site_receipts(receipt_no,receipt_date,indent_id,site_id,vendor_id,bill_no,notes,created_by,receipt_time) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-      [no, day, ind.id, ind.site_id, vendorId, req.body.bill_no || null, req.body.notes || null, req.user.id, at], c);
+      [no, day, ind.id, ind.site_id, vendorId, req.body.bill_no || null, remarks(req.body.notes), req.user.id, at], c);
     const billLines: { item_id: number; qty: number; rate: number; amount: number }[] = [];
     let tax = 0;
     for (const l of ls) {
@@ -526,7 +529,7 @@ r.post('/purchase-orders/:id/grn', need('grn'), async (req, res) => {
     else if (req.user.siteIds !== null) throw forbidden('Only warehouse or supply chain staff can receive into the warehouse');
     const no = await nextDocNo('GRN', c);
     const g = await one<any>('INSERT INTO grns(grn_no,po_id,grn_date,vendor_invoice_no,notes,created_by,grn_time) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
-      [no, po.id, grnDate, req.body.vendor_invoice_no ?? null, req.body.notes ?? null, req.user.id, at], c);
+      [no, po.id, grnDate, req.body.vendor_invoice_no ?? null, remarks(req.body.notes), req.user.id, at], c);
     const billLines: any[] = [];
     let tax = 0;
     for (const l of ls) {

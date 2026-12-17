@@ -119,6 +119,7 @@ Each **item category** has a supply route. An indent that mixes routes is split 
 - Milk on a general indent or from the planner is moved to its own milk indent on submit.
 - **Access:** *Milk indents* and *Milk reports* have their own rows under *Users, roles & access → Roles & access*, separate from other indents and reports. *Buy locally* (the button on Milk indents, which also needs *Milk indents* view) and *Local purchases* (the purchase history page) are two separate rows too. For a milk-only role, tick those two plus *Site GRN* for whoever receives the milk, and untick the rest; the menu, alerts and home page follow.
 - **GRN time:** every GRN (site, PO and DC receipt) records the time the goods arrived as well as the date. It starts at the current time and is printed on the PDF.
+- **GRN remarks:** the site GRN and the PO GRN have an optional *Remarks / notes* box (up to 1000 characters) for short supply, damage and the like. It shows in the GRN lists and on the GRN PDF.
 - **Milk reports:** daily consumption, ordered against received, purchases, stock, vendor bills and dues, and vendor payments, with the usual grouping, filters and CSV.
 
 ## Problems and logs
