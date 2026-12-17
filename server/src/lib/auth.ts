@@ -44,6 +44,22 @@ if (PRODUCTION && SECRET.length < 32) log('warn', 'weak_jwt_secret', { hint: 'Us
 /** The token carries the session version it was issued under, so a password change can end it */
 export const signToken = (userId: number, version: number) => jwt.sign({ uid: userId, v: version }, SECRET, { expiresIn: '12h' });
 
+/** Every site a site-scoped login reaches, and how: ASSIGNED to the login, DEPLOYED (where their linked employee is deployed today)
+ *  or HIERARCHY (below their positions in the hierarchy map). An inactive position stops only its own people seeing anything;
+ *  its sites still roll up to the positions above it. */
+export async function siteSources(userId: number, employeeId: number | null) {
+  return q<{ site_id: number; source: 'ASSIGNED' | 'DEPLOYED' | 'HIERARCHY' }>(
+    `SELECT site_id, 'ASSIGNED' source FROM user_sites WHERE user_id=$1
+     UNION SELECT d.site_id, 'DEPLOYED' FROM deployments d WHERE d.employee_id=$2 AND d.from_date<=CURRENT_DATE AND (d.to_date IS NULL OR d.to_date>=CURRENT_DATE)
+     UNION SELECT hs.site_id, 'HIERARCHY' FROM hierarchy_node_sites hs WHERE hs.node_id IN (
+       WITH RECURSIVE below AS (
+         SELECT n.id FROM hierarchy_nodes n WHERE n.active AND (n.id IN (SELECT node_id FROM hierarchy_node_users WHERE user_id=$1)
+           OR n.id IN (SELECT he.node_id FROM hierarchy_node_employees he JOIN users u ON u.employee_id=he.employee_id WHERE u.id=$1))
+         UNION SELECT c.id FROM hierarchy_nodes c JOIN below b ON c.parent_id=b.id)
+       SELECT id FROM below)`,
+    [userId, employeeId]);
+}
+
 export async function loadUser(id: number): Promise<AuthUser | undefined> {
   const u = await one<any>(
     // a linked login goes by the employee's name, so people see who they are, not "Barista – Demo"
@@ -58,16 +74,7 @@ export async function loadUser(id: number): Promise<AuthUser | undefined> {
   if (u.scope === 'SITES') {
     // assigned sites, wherever their linked employee is deployed today, and every site below their positions in the hierarchy map.
     // An inactive position stops only its own people seeing anything; its sites still roll up to the positions above it.
-    siteIds = (await q<{ site_id: number }>(
-      `SELECT site_id FROM user_sites WHERE user_id=$1
-       UNION SELECT d.site_id FROM deployments d WHERE d.employee_id=$2 AND d.from_date<=CURRENT_DATE AND (d.to_date IS NULL OR d.to_date>=CURRENT_DATE)
-       UNION SELECT hs.site_id FROM hierarchy_node_sites hs WHERE hs.node_id IN (
-         WITH RECURSIVE below AS (
-           SELECT n.id FROM hierarchy_nodes n WHERE n.active AND (n.id IN (SELECT node_id FROM hierarchy_node_users WHERE user_id=$1)
-             OR n.id IN (SELECT he.node_id FROM hierarchy_node_employees he JOIN users u ON u.employee_id=he.employee_id WHERE u.id=$1))
-           UNION SELECT c.id FROM hierarchy_nodes c JOIN below b ON c.parent_id=b.id)
-         SELECT id FROM below)`,
-      [id, u.employee_id])).map((r) => r.site_id);
+    siteIds = [...new Set((await siteSources(id, u.employee_id)).map((r) => r.site_id))];
   } else if (u.scope === 'REGION' && u.region_id) {
     // their region, plus anything below their positions in the hierarchy map
     siteIds = (await q<{ id: number }>(`SELECT id FROM sites WHERE region_id=$2

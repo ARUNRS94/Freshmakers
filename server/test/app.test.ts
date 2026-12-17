@@ -249,6 +249,12 @@ test('adding a user also adds the linked employee, and that is the only way to a
   const [a, b] = await Promise.all(['Asha', 'Bala'].map((name) => call('/users', { body: { name, role: 'SUPERVISOR', employee: { phone: '98100', monthly_salary: '30000' } } })));
   assert.equal(a.status, 201, JSON.stringify(a.data));
   assert.equal(b.status, 201, JSON.stringify(b.data));
+  // a site they are deployed to shows on their user, separately from the sites assigned to the login
+  const site = (await call('/lookups')).data.sites[0];
+  const emp = (await db.query('SELECT employee_id FROM users WHERE id=$1', [a.data.id])).rows[0].employee_id;
+  await db.query(`INSERT INTO deployments(employee_id, site_id, from_date) VALUES ($1, $2, CURRENT_DATE)`, [emp, site.id]);
+  const listed = (await call('/users')).data.find((u: any) => u.id === a.data.id);
+  assert.deepEqual([listed.site_ids, listed.deployed_site_ids], [[], [site.id]]);
   assert.notEqual(a.data.employee_code, b.data.employee_code);
   assert.equal(a.data.login, a.data.employee_code.toLowerCase(), 'no username or email given, so the employee code is the login');
   assert.ok(await signIn(a.data.login, a.data.password));

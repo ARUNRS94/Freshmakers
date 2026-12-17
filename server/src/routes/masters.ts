@@ -3,7 +3,7 @@ import { randomInt } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import bcrypt from 'bcryptjs';
 import { crudRouter } from '../lib/crud.js';
-import { canAccessSite, need, type AuthUser } from '../lib/auth.js';
+import { canAccessSite, need, siteSources, type AuthUser } from '../lib/auth.js';
 import { q, one, tx } from '../lib/db.js';
 import { bad, forbidden, notFound, num, str } from '../lib/http.js';
 import { ADD_STAFF_IN_USERS, isLitre, looksLikeMilk } from '../lib/masterData.js';
@@ -224,13 +224,20 @@ r.put('/site-item-settings', need('site_levels'), async (req, res) => {
 
 /* ---- users ---- */
 r.get('/users', async (_req, res) => {
-  res.json(await q(
+  const users = await q<any>(
     `SELECT u.id, COALESCE(e.name, u.name) name, u.name account_name, u.email, u.username, u.must_change_password, u.role, u.region_id, u.vendor_id, u.employee_id, u.active, u.created_at,
             r.name region_name, v.name vendor_name, ro.name role_name, ro.scope role_scope, e.name employee_name, e.code employee_code,
             COALESCE(array_agg(us.site_id) FILTER (WHERE us.site_id IS NOT NULL), '{}') site_ids
      FROM users u LEFT JOIN regions r ON r.id=u.region_id LEFT JOIN vendors v ON v.id=u.vendor_id
      JOIN roles ro ON ro.code=u.role LEFT JOIN employees e ON e.id=u.employee_id
-     LEFT JOIN user_sites us ON us.user_id=u.id GROUP BY u.id, r.name, v.name, ro.name, ro.scope, e.name, e.code ORDER BY ro.name, u.name`));
+     LEFT JOIN user_sites us ON us.user_id=u.id GROUP BY u.id, r.name, v.name, ro.name, ro.scope, e.name, e.code ORDER BY ro.name, u.name`);
+  // sites they also reach without being assigned: where their employee is deployed today, and below them in the hierarchy map
+  await Promise.all(users.filter((u) => u.role_scope === 'SITES').map(async (u) => {
+    const from = await siteSources(u.id, u.employee_id);
+    u.deployed_site_ids = [...new Set(from.filter((x) => x.source === 'DEPLOYED').map((x) => x.site_id))];
+    u.hierarchy_site_ids = [...new Set(from.filter((x) => x.source === 'HIERARCHY').map((x) => x.site_id))];
+  }));
+  res.json(users);
 });
 
 const USERNAME = /^[a-z0-9._-]{3,40}$/;

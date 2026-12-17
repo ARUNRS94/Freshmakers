@@ -107,9 +107,13 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
     }
   };
 
-  // site staff also see wherever their linked employee is deployed today
-  const sitesText = (u: any) => [u.site_ids.length ? `${u.site_ids.length} site(s)` : '', u.employee_id ? 'where deployed' : ''].filter(Boolean).join(' + ') || 'No sites';
+  // site staff also see wherever their linked employee is deployed today and every site below them in the hierarchy map
+  const reach = (u: any) => new Set<number>([...u.site_ids, ...(u.deployed_site_ids ?? []), ...(u.hierarchy_site_ids ?? [])]);
+  const sitesText = (u: any) => (reach(u).size ? `${reach(u).size} site(s)` : u.employee_id ? 'Where deployed' : 'No sites');
+  /** Why a site is ticked without being assigned to the login; such a site cannot be unticked here */
+  const via = (u: any, id: number) => (u.site_ids.includes(id) ? '' : u.deployed_site_ids?.includes(id) ? 'deployed' : u.hierarchy_site_ids?.includes(id) ? 'hierarchy map' : '');
   const scopeText = (u: any) => (u.role_scope === 'SITES' ? sitesText(u) : u.role_scope === 'REGION' ? (u.region_name ? `${u.region_name} region` : 'All regions') : u.vendor_name ?? 'All sites');
+  // the sites they reach first
   const sites = (lk?.sites ?? []).filter((s) => !siteFilter || `${siteLabel(s)} ${s.client_name}`.toLowerCase().includes(siteFilter.toLowerCase()));
   const editing = edit ? scopeOf(edit.role) : undefined;
   const self = edit?.id === user?.id;
@@ -199,18 +203,19 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
             {editing === 'SITES' && (
               <div className="stack" style={{ gap: '.5rem' }}>
                 <div className="row gap">
-                  <strong className="grow">Assigned sites ({edit.site_ids.length})</strong>
+                  <strong className="grow">Sites ({reach(edit).size})</strong>
                   <input className="input" style={{ maxWidth: 220 }} placeholder="Filter sites…" value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)} />
                 </div>
                 <div style={{ maxHeight: 260, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 10, padding: '.5rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '.3rem' }}>
-                  {sites.map((s) => (
-                    <label key={s.id} className="check small">
-                      <input type="checkbox" checked={edit.site_ids.includes(s.id)}
+                  {[...sites].sort((a, b) => Number(!reach(edit).has(a.id)) - Number(!reach(edit).has(b.id))).map((s) => (
+                    <label key={s.id} className="check small" title={via(edit, s.id) ? `From the ${via(edit, s.id)}; change it there` : undefined}>
+                      <input type="checkbox" checked={reach(edit).has(s.id)} disabled={!!via(edit, s.id)}
                         onChange={(e) => setEdit({ ...edit, site_ids: e.target.checked ? [...edit.site_ids, s.id] : edit.site_ids.filter((x: number) => x !== s.id) })} />
-                      {siteLabel(s)}
+                      <span>{siteLabel(s)}{via(edit, s.id) && <span className="muted"> · {via(edit, s.id)}</span>}</span>
                     </label>
                   ))}
                 </div>
+                {reach(edit).size > edit.site_ids.length && <span className="muted small">Sites marked “deployed” come from Deployments and “hierarchy map” from the Hierarchy map. Change them there.</span>}
               </div>
             )}
           </>
