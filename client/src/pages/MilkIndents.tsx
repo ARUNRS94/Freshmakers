@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, qs } from '../lib/api';
 import { useApi, useLookups, useQueryState } from '../lib/hooks';
-import { addDays, fmtDate, indentStatus, litres, milkDays, milkTotals, today } from '../lib/format';
+import { addDays, fmtDate, fmtDateAt, indentStatus, litres, milkDays, milkTotals, today } from '../lib/format';
 import { Badge, Card, ErrorBox, Icon, PageHeader, Tabs, useToast } from '../components/ui';
 import { Input } from '../components/Form';
 import { Seg } from '../components/QuickEntry';
@@ -125,6 +125,8 @@ export default function MilkIndents() {
               render: (r) => <span>{(r.lines ?? []).map((l: any) => <span key={l.item_id} style={{ display: 'block' }}>{l.item_name} <strong>{litres(l.qty)}</strong></span>)}</span> },
             { key: 'total_qty', label: 'Total', align: 'right', render: (r) => litres(r.total_qty) },
             { key: 'required_date', label: 'Needed on', render: (r) => fmtDate(r.required_date) },
+            { key: 'created_by_name', label: 'Applied by' },
+            { key: 'applied_at', label: 'Applied at', render: (r) => (r.applied_at ? fmtDateAt(r.applied_at.slice(0, 10), r.applied_at.slice(11)) : '—') },
             { key: 'status', label: 'Status', value: (r) => indentStatus(r.status), render: (r) => <Badge>{indentStatus(r.status)}</Badge> },
             { key: 'approved_by_name', label: 'Approved by', render: (r) => r.approved_by_name ?? <span className="muted">—</span> },
           ]} />

@@ -8,7 +8,7 @@ import { SliceBar, defaultRange, type Slicer } from '../components/Filters';
 import { DataTable, type Column } from '../components/DataTable';
 
 const DIM_LABEL: Record<string, string> = { d: 'Date', month: 'Month', region: 'Region', client: 'Customer', site: 'Site', item: 'Item', category: 'Goods type', vendor: 'Vendor', status: 'Status', employee: 'Employee',
-  site_code: 'Site code', supervisor: 'Supervisor', indent_no: 'Indent', raised_on: 'Raised on', approved_by: 'Approved by', grn_no: 'GRN', bill_no: 'Bill no.', due_date: 'Due date', reference: 'Reference' };
+  site_code: 'Site code', supervisor: 'Supervisor', applied_at: 'Applied at', applied_by: 'Applied by', indent_no: 'Indent', raised_on: 'Raised on', approved_by: 'Approved by', grn_no: 'GRN', bill_no: 'Bill no.', due_date: 'Due date', reference: 'Reference' };
 const MONEY = /value|amount|billed|paid|balance|overdue|received|margin$|rate/;
 const label = (k: string) => k.replace(/_/g, ' ').replace(/pct$/, '%').replace(/^./, (c) => c.toUpperCase());
 const dimKey = (g: string) => (g === 'd' ? 'date' : g);

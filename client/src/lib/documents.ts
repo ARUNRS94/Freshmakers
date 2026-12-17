@@ -143,7 +143,7 @@ export function milkListPdf(list: any[], file?: string) {
       { label: 'Needed on', lines: [dayText] },
       ...(rows.length > 1 ? [{ label: 'Sites', lines: [`${uniq((r) => r.site_id).length} (${rows.length} indents)`] }] : []),
     ],
-    meta: [['Approved by', uniq((r) => r.approved_by_name).join(', ')]],
+    meta: [['Applied by', uniq((r) => r.created_by_name).join(', ')]],
     columns: [{ header: '#', width: 7 }, ...(days.length > 1 ? [{ header: 'Needed on', width: 17 }] : []), { header: 'Indent', width: 25 }, { header: 'Site' },
       { header: 'Milk', width: 54 }, { header: received ? 'Ordered' : 'Quantity', align: 'right' as const, width: 21, litres: true }, { header: received ? 'Received' : 'Total', align: 'right' as const, width: 21, litres: true }],
     rows: oneVendor ? linesFor(rows) : [],

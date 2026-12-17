@@ -189,6 +189,9 @@ test('buy locally: an approved milk indent, then the ordinary site GRN', async (
   assert.equal((await call(`/site-receipts/${grn.data.id}`, { token: sup })).data.notes, 'Two pouches leaking');
   const line = (await call('/reports/milk_indents?detail=true')).data.rows.find((x: any) => x.indent_no === ind.data.indent_no);
   assert.deepEqual([line.vendor, Number(line.purchase_value)], ['Local Vendor', 230]);
+  assert.equal(line.applied_by, 'supervisor_t');
+  assert.match(line.applied_at, /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
+  assert.equal((await call(`/milk/indents?site_id=${site.id}`)).data.find((x: any) => x.id === ind.data.id).applied_at, line.applied_at);
 });
 
 test('buy locally, local purchases and milk indents are separate access', async () => {
