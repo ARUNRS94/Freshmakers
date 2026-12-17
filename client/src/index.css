@@ -209,6 +209,8 @@ textarea.input { min-height: 70px; resize: vertical; }
 .vendor-lists li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .6rem .75rem; border: 1px solid var(--border); border-radius: 10px; }
 .vendor-lists li > div { min-width: 0; overflow-wrap: anywhere; }
 .vendor-lists .btn { flex: none; }
+.confirm-day { display: flex; flex-direction: column; gap: .15rem; padding: .75rem 1rem; border-radius: 10px; background: var(--surface-2, #f6efec); }
+.confirm-day strong { font-size: 1.15rem; }
 .slicebar { display: flex; flex-direction: column; gap: .5rem; }
 .slicebar-toggle { display: none; align-self: flex-start; }
 .slicebar-fields { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }

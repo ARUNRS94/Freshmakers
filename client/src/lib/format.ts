@@ -37,6 +37,18 @@ export function moneyShort(v: unknown) {
   return `₹${n.toFixed(0)}`;
 }
 
+/** Milk can be ordered for today and the next 7 days, so a holiday can be skipped (the server checks the same) */
+export const MILK_DAYS_AHEAD = 7;
+
+/** A day as "Fri, 19 Dec", with Today or Tomorrow in front where it is one */
+export function dayLabel(d: string) {
+  const name = new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' });
+  return d === today() ? `Today, ${name}` : d === addDays(today(), 1) ? `Tomorrow, ${name}` : name;
+}
+
+/** The days milk can be ordered for, from `from` days ahead to the last */
+export const milkDays = (from = 0) => Array.from({ length: MILK_DAYS_AHEAD + 1 - from }, (_, n) => addDays(today(), n + from)).map((d) => ({ value: d, label: dayLabel(d) }));
+
 export function fmtDate(v: unknown) {
   if (!v) return '—';
   const s = String(v);

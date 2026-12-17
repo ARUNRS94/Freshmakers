@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { api, qs } from '../lib/api';
 import { useApi, useLookups, useQueryState } from '../lib/hooks';
-import { addDays, fmtDate, num, qty, today } from '../lib/format';
+import { addDays, fmtDate, MILK_DAYS_AHEAD, num, qty, today } from '../lib/format';
 import { Badge, Card, ErrorBox, PageHeader, useToast } from '../components/ui';
 import { SliceBar } from '../components/Filters';
 import { DataTable } from '../components/DataTable';
@@ -15,9 +15,9 @@ export default function Planner() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  // milk is only ordered for today or tomorrow, so it is left out of indents for later days
+  // milk is only ordered up to a week ahead, so it is left out of indents for later days
   const lk = useLookups();
-  const tooFar = f.for_date > addDays(today(), 1);
+  const tooFar = f.for_date > addDays(today(), MILK_DAYS_AHEAD);
   const milk = useMemo(() => new Set((lk?.items ?? []).filter((i) => i.is_milk).map((i) => i.id)), [lk]);
   const skipsMilk = tooFar && (data?.rows ?? []).some((r: any) => r.suggested_qty > 0 && milk.has(r.item_id));
 
@@ -62,7 +62,7 @@ export default function Planner() {
         <label className="check"><input type="checkbox" checked={f.only_short === 'true'} onChange={(e) => set({ only_short: e.target.checked ? 'true' : 'false' })} /> Shortfalls only</label>
       </>} />
       <ErrorBox>{err}</ErrorBox>
-      {skipsMilk && <div className="alert-box warn small">Milk is only ordered for today or tomorrow, so it is left out when you raise indents for this day.</div>}
+      {skipsMilk && <div className="alert-box warn small">Milk is only ordered up to {MILK_DAYS_AHEAD} days ahead, so it is left out when you raise indents for this day.</div>}
       <div className="alert-box info small">Suggested = average daily use × cover days + reorder level − stock − in transit − already indented. Category filter applies after generation.</div>
       <Card pad={false}>
         <DataTable loading={loading} exportName="requirement-plan" rowKey={(r) => `${r.site_id}-${r.item_id}`}

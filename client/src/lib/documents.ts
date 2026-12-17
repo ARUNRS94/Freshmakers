@@ -128,7 +128,7 @@ export function milkListPdf(list: any[], file?: string) {
   // one line per milk, so each quantity sits beside its own milk
   const linesFor = (rs: any[]) => rs.map((r, i) => {
     const ls = (r.lines ?? []).filter((l: any) => Number(l.qty) > 0 || Number(l.qty_fulfilled) > 0);
-    return [i + 1, ...(days.length > 1 ? [fmtDate(r.required_date)] : []), r.indent_no, siteText(r) + (r.notes ? `\nNote: ${r.notes}` : '') + (r.status === 'PENDING' ? '\nNot approved yet' : ''),
+    return [i + 1, ...(days.length > 1 ? [fmtDate(r.required_date)] : []), r.indent_no, siteText(r) + (r.supervisor_name ? `\nSupervisor: ${r.supervisor_name}` : '') + (r.notes ? `\nNote: ${r.notes}` : '') + (r.status === 'PENDING' ? '\nNot approved yet' : ''),
       ls.length ? ls.map((l: any) => String(l.item_name)) : ['None'], ls.length ? ls.map((l: any) => litres(l.qty)) : ['0 L'],
       // a dash until the GRN is in
       received ? (gotAny(r) ? ls.map((l: any) => litres(l.qty_fulfilled)) : ['-']) : litres(r.total_qty)];

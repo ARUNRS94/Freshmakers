@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import { q, one, Where } from '../lib/db.js';
 import { canSeeIndent, hasAccess, indentKinds, siteFilters } from '../lib/auth.js';
 import { WAITING } from '../lib/stock.js';
+import { SUPERVISOR } from './operations.js';
 import { bad, date, forbidden, num, today, addDays } from '../lib/http.js';
 
 const r = Router();
@@ -364,7 +365,7 @@ const REPORTS: Record<string, ReportDef> = {
   },
   milk_indents: {
     label: 'Milk: ordered vs delivered', group: 'milk',
-    sql: `SELECT x.required_date d, ${SITE_DIMS}, s.code site_code, x.indent_no, to_char(x.indent_date,'YYYY-MM-DD') raised_on,
+    sql: `SELECT x.required_date d, ${SITE_DIMS}, s.code site_code, ${SUPERVISOR('x')} supervisor, x.indent_no, to_char(x.indent_date,'YYYY-MM-DD') raised_on,
                  (SELECT au.name FROM indent_approvals a JOIN users au ON au.id=a.user_id WHERE a.indent_id=x.id AND x.status<>'PENDING' AND a.action IN ('APPROVE','SUBMIT')
                    ORDER BY a.action='APPROVE' DESC, a.acted_at DESC LIMIT 1) approved_by,
                  (SELECT string_agg(DISTINCT sr.receipt_no, ', ') FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id WHERE sl.indent_line_id=l.id) grn_no,
@@ -377,7 +378,7 @@ const REPORTS: Record<string, ReportDef> = {
     dateCol: 'x.required_date', siteAlias: 's', itemCol: 'i.id',
     vendorCol: 'COALESCE(x.vendor_id, (SELECT sr.vendor_id FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id WHERE sl.indent_line_id=l.id ORDER BY sr.id DESC LIMIT 1))',
     dims: ['d', 'month', 'region', 'client', 'site', 'vendor', 'item', 'status'],
-    detail: ['d', 'indent_no', 'raised_on', 'region', 'client', 'site_code', 'site', 'vendor', 'item', 'status', 'approved_by', 'grn_no'],
+    detail: ['d', 'indent_no', 'raised_on', 'region', 'client', 'site_code', 'site', 'supervisor', 'vendor', 'item', 'status', 'approved_by', 'grn_no'],
     measures: { indents: 'COUNT(DISTINCT indent_id)', litres_ordered: 'SUM(qty_requested)', litres_approved: 'SUM(qty_approved)',
       litres_delivered: 'SUM(qty_fulfilled)', litres_pending: 'SUM(qty_pending)',
       delivered_pct: 'ROUND(100*SUM(LEAST(qty_fulfilled,qty_approved))/NULLIF(SUM(qty_approved),0),1)',

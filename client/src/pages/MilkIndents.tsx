@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, qs } from '../lib/api';
 import { useApi, useLookups, useQueryState } from '../lib/hooks';
-import { addDays, fmtDate, indentStatus, litres, milkTotals, today } from '../lib/format';
+import { addDays, fmtDate, indentStatus, litres, milkDays, milkTotals, today } from '../lib/format';
 import { Badge, Card, ErrorBox, Icon, PageHeader, Tabs, useToast } from '../components/ui';
 import { Input } from '../components/Form';
 import { Seg } from '../components/QuickEntry';
@@ -81,7 +81,11 @@ export default function MilkIndents() {
         <div className="entry-head">
           <span className="muted small">Needed on</span>
           <Seg label="Needed on" value={span ? '' : f.day} onChange={setDay} options={[{ value: today(), label: 'Today' }, { value: tomorrow, label: 'Tomorrow' }]} />
-          {(span || f.day < today()) && <span className="small">Showing {days}</span>}
+          <select className="input" style={{ width: 'auto' }} aria-label="Later day" value={!span && f.day > tomorrow ? f.day : ''} onChange={(e) => setDay(e.target.value || tomorrow)}>
+            <option value="">Later day…</option>
+            {milkDays(2).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          {(span || f.day < today() || f.day > tomorrow) && <span className="small">Showing {days}</span>}
         </div>
       )}
       <ErrorBox>{error}</ErrorBox>
@@ -115,6 +119,7 @@ export default function MilkIndents() {
               <label className="check" onClick={(e: React.MouseEvent) => e.stopPropagation()}><input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Select ${r.indent_no}`} /></label>) }] : []),
             { key: 'indent_no', label: 'Indent', primary: true },
             { key: 'site_name', label: 'Site', render: (r) => <span>{r.site_code} - {r.site_name}<br /><span className="muted small">{r.client_name}</span></span> },
+            { key: 'supervisor_name', label: 'Supervisor', render: (r) => r.supervisor_name ?? <span className="muted">—</span> },
             { key: 'vendor_name', label: 'Vendor', value: vendorOf, render: (r) => vendorOf(r) || <span className="muted">On delivery</span> },
             { key: 'lines', label: 'Milk', value: (r) => (r.lines ?? []).map((l: any) => `${l.item_name} ${litres(l.qty)}`).join('; '),
               render: (r) => <span>{(r.lines ?? []).map((l: any) => <span key={l.item_id} style={{ display: 'block' }}>{l.item_name} <strong>{litres(l.qty)}</strong></span>)}</span> },

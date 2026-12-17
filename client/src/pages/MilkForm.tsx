@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, qs } from '../lib/api';
 import { useApi, useLookups, useSite, useUnsavedWarning } from '../lib/hooks';
-import { addDays, fmtDate, litres, serves, supplies, today } from '../lib/format';
+import { addDays, dayLabel, fmtDate, litres, MILK_DAYS_AHEAD, milkDays, serves, supplies, today } from '../lib/format';
 import { Card, ErrorBox, Icon, PageHeader, Spinner, useToast } from '../components/ui';
-import { Field, Input } from '../components/Form';
+import { Field, Input, Modal } from '../components/Form';
 import { useAuth } from '../lib/auth';
-import { Seg, SiteSelect } from '../components/QuickEntry';
+import { SiteSelect } from '../components/QuickEntry';
 import { LitreText } from '../components/LitreText';
 
 /** Daily milk order for one site: add each milk from the list, then its quantity.
@@ -26,12 +26,13 @@ export default function MilkForm({ local }: { local?: boolean }) {
   const [plan, setPlan] = useState<Record<number, any>>({});
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     if (!id) return;
     api(`/indents/${id}`).then((d) => {
       setSiteOverride(String(d.site_id));
-      setDay([today(), addDays(today(), 1)].includes(d.required_date) ? d.required_date : addDays(today(), 1)); // an old draft moves to tomorrow
+      setDay(d.required_date >= today() && d.required_date <= addDays(today(), MILK_DAYS_AHEAD) ? d.required_date : addDays(today(), 1)); // an old draft moves to tomorrow
       setNotes(d.notes ?? '');
       setRows(d.lines.map((l: any) => ({ id: l.item_id, q: String(l.qty_requested) })));
     }).catch((e) => setErr(e.message));
@@ -64,12 +65,17 @@ export default function MilkForm({ local }: { local?: boolean }) {
 
   // Save sits below the list, so the box at the top may be out of view
   const fail = (m: string) => { setErr(m); toast(m, 'err'); };
-  const save = async (submit: boolean) => {
+  const check = () => {
     setErr('');
     if (!siteId) return fail('Choose a site');
     if (!picked.length) return fail('Select at least one milk product');
     const empty = picked.find((r) => !(Number(r.q) > 0));
     if (empty) return fail(`Enter a quantity for ${empty.p.name}, or remove it`);
+    return true;
+  };
+  const save = async (submit: boolean) => {
+    if (!check()) return;
+    setConfirming(false);
     setBusy(true);
     try {
       if (local) {
@@ -98,7 +104,10 @@ export default function MilkForm({ local }: { local?: boolean }) {
           <div className="entry-head">
             <div className="site"><SiteSelect value={siteId} disabled={!!id} onChange={(v) => { setSiteOverride(v); chooseSite(v); }} /></div>
             {local ? <div className="input input-static" style={{ width: 'auto' }} aria-label="Bought from">Local Vendor</div>
-              : <Seg label="Needed on" value={day} onChange={setDay} options={[{ value: today(), label: 'Today' }, { value: tomorrow, label: 'Tomorrow' }]} />}
+              : <label className="row gap small">Needed on
+                <select className="input" style={{ width: 'auto' }} aria-label="Needed on" value={day} onChange={(e) => setDay(e.target.value)}>
+                  {milkDays().map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select></label>}
           </div>
           {!local && siteId && milk.length > 0 && (
             <div className="alert-box info">{vendorText ? <>Vendor for this indent: <strong>{vendorText}</strong></> : 'No vendor is mapped to this site, so the vendor is chosen when the milk arrives.'}</div>
@@ -151,9 +160,29 @@ export default function MilkForm({ local }: { local?: boolean }) {
           {canReceive && <button className="btn" disabled={busy} onClick={() => save(true)}>{busy ? 'Saving…' : 'Continue to GRN'}</button>}
         </> : <>
           <button className="btn btn-ghost" disabled={busy} onClick={() => save(false)}>Save draft</button>
-          <button className="btn" disabled={busy} onClick={() => save(true)}>{busy ? 'Saving…' : 'Submit indent'}</button>
+          <button className="btn" disabled={busy} onClick={() => check() && setConfirming(true)}>{busy ? 'Saving…' : 'Submit indent'}</button>
         </>}
       </div>
+      <Modal open={confirming} onClose={() => setConfirming(false)} title="Check and submit this milk indent"
+        footer={<><button className="btn btn-ghost" onClick={() => setConfirming(false)}>Go back and change</button><button className="btn" disabled={busy} onClick={() => save(true)}>Confirm and submit</button></>}>
+        <div className="stack" style={{ gap: '.75rem' }}>
+          <div className="confirm-day">
+            <span className="muted small">Needed on</span>
+            <strong>{new Date(day + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</strong>
+            {day !== tomorrow && <span className="small text-warn">{day === today() ? 'This is for today, not tomorrow.' : `${dayLabel(day)} is not tomorrow. Check this is the day you need it.`}</span>}
+          </div>
+          <div className="small"><span className="muted">Site:</span> <strong>{lk.sites.find((s) => String(s.id) === String(siteId))?.name}</strong>{vendorText && <> · <span className="muted">Vendor:</span> {vendorText}</>}</div>
+          <table className="table">
+            <thead><tr><th>Milk</th><th className="ta-right">Quantity</th></tr></thead>
+            <tbody>
+              {picked.map(({ p, q }) => <tr key={p.id}><td>{p.name}</td><td className="ta-right"><strong>{litres(Number(q))}</strong></td></tr>)}
+              <tr><td><strong>Total</strong></td><td className="ta-right"><strong>{litres(total)}</strong></td></tr>
+            </tbody>
+          </table>
+          {notes && <div className="small"><span className="muted">Note:</span> {notes}</div>}
+          {same.length > 0 && <div className="alert-box warn small">This site already has {same.map((x) => `${x.indent_no} (${litres(x.total_qty)})`).join(', ')} for this day. This one is added on top.</div>}
+        </div>
+      </Modal>
     </>
   );
 }

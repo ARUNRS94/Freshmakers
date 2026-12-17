@@ -4,7 +4,7 @@ import { q, one, tx, Where, nextDocNo } from '../lib/db.js';
 import { need, assertSite, hasAccess, siteFilters } from '../lib/auth.js';
 import { bad, date, forbidden, lines, must, num, today } from '../lib/http.js';
 import { APPROVED_BY, audit, stockQty } from '../lib/stock.js';
-import { checkMilkDay, loadIndent, localVendor, onlyVendorFor, SITE_VENDORS, submitIndent } from './operations.js';
+import { checkMilkDay, loadIndent, localVendor, onlyVendorFor, SITE_VENDORS, submitIndent, SUPERVISOR } from './operations.js';
 
 const r = Router();
 
@@ -22,7 +22,7 @@ r.get('/milk/indents', async (req, res) => {
   if (req.query.to) w.add('i.required_date <= ?', date(req.query.to));
   res.json(await q(
     `SELECT i.id, i.indent_no, i.indent_date, i.required_date, i.status, i.current_stage, i.notes, i.site_id, i.vendor_id,
-            s.code site_code, s.name site_name, c.name client_name,
+            s.code site_code, s.name site_name, c.name client_name, ${SUPERVISOR()} supervisor_name,
             COALESCE(v.name, (SELECT string_agg(DISTINCT rv.name, ', ') FROM site_receipts sr JOIN vendors rv ON rv.id=sr.vendor_id WHERE sr.indent_id=i.id)) vendor_name, v.vendor_type, v.phone vendor_phone, v.address vendor_address, ${SITE_VENDORS} site_vendors,
             u.name created_by_name, ap.name approved_by_name, l.lines, l.total_qty
      FROM indents i JOIN sites s ON s.id=i.site_id JOIN clients c ON c.id=s.client_id

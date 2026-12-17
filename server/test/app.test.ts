@@ -96,7 +96,7 @@ test('milk: raise, approve, receive, bill, use', async () => {
   assert.equal((await db.query('SELECT SUM(qty) q FROM stock_ledger WHERE site_id=$1 AND item_id=$2', [site.id, milk.id])).rows[0].q, 2.25);
 });
 
-test('vendors are mapped to sites, and milk is only for today or tomorrow', async () => {
+test('vendors are mapped to sites, and milk is only for today and the next 7 days', async () => {
   const lk = (await call('/lookups')).data;
   const milk = lk.items.find((i: any) => i.is_milk);
   const [site, other] = lk.sites;
@@ -106,11 +106,18 @@ test('vendors are mapped to sites, and milk is only for today or tomorrow', asyn
   const raise = (site_id: number, n: number) => call('/milk/indents', { body: { site_id, required_date: day(n), lines: [{ item_id: milk.id, qty: 4 }] } });
   const detail = async (id: number) => (await call(`/indents/${id}`)).data;
 
-  for (const n of [-1, 2, 5]) assert.equal((await raise(site.id, n)).status, 400);
+  for (const n of [-1, 8, 30]) assert.equal((await raise(site.id, n)).status, 400);
+  assert.equal((await raise(site.id, 7)).status, 201, 'a week ahead, to skip a holiday');
+  // the supervisor deployed at the site shows on the list and on the indent
+  const emp = (await db.query(`INSERT INTO employees(code, name, designation) VALUES ('SUP-T', 'Sita Supervisor', 'Supervisor') RETURNING id`)).rows[0].id;
+  await db.query('INSERT INTO deployments(employee_id, site_id, from_date) VALUES ($1, $2, CURRENT_DATE)', [emp, site.id]);
+  const week = (await call(`/milk/indents?site_id=${site.id}&from=${day(7)}&to=${day(7)}`)).data[0];
+  assert.match(week.supervisor_name, /Sita Supervisor/);
+  assert.match((await detail(week.id)).supervisor_name, /Sita Supervisor/);
   assert.equal((await raise(site.id, 0)).status, 201);
   const general = (item_id: number, n: number) => call('/indents', { body: { site_id: site.id, required_date: day(n), lines: [{ item_id, qty_requested: 1 }] } });
   assert.equal((await general(lk.items.find((i: any) => !i.is_milk).id, 5)).status, 201, 'other products keep every date');
-  assert.equal((await general(milk.id, 5)).status, 400);
+  assert.equal((await general(milk.id, 9)).status, 400);
 
   const here = await detail((await raise(site.id, 1)).data.id);
   const there = await detail((await raise(other.id, 1)).data.id);

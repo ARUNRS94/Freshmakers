@@ -83,7 +83,7 @@ r.get('/indents/:id', async (req, res) => {
   const ind = await loadIndent(Number(req.params.id), req.user);
   const [head] = await q(
     `SELECT i.*, s.code site_code, s.name site_name, s.client_id, c.name client_name, u.name created_by_name,
-            v.name vendor_name, v.phone vendor_phone, v.address vendor_address, ${SITE_VENDORS} site_vendors FROM indents i
+            v.name vendor_name, v.phone vendor_phone, v.address vendor_address, ${SITE_VENDORS} site_vendors, ${SUPERVISOR()} supervisor_name FROM indents i
      JOIN sites s ON s.id=i.site_id JOIN clients c ON c.id=s.client_id LEFT JOIN vendors v ON v.id=i.vendor_id LEFT JOIN users u ON u.id=i.created_by WHERE i.id=$1`, [ind.id]);
   const [ls, approvals, dispatches, lps, pos] = await Promise.all([
     q(`SELECT l.*, it.code item_code, it.name item_name, it.uom, it.category, it.min_order_qty, it.is_milk,
@@ -152,10 +152,21 @@ export const SITE_VENDORS = `(SELECT json_agg(json_build_object('id', mv.id, 'na
 /** Free-text remarks on a GRN: trimmed, at most 1000 characters, none when blank */
 const remarks = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 1000) : null);
 
-/** Milk does not keep, so it is only ordered for today or tomorrow */
+/** Days ahead milk can be ordered for: today and the next 7, so a holiday can be skipped */
+export const MILK_DAYS_AHEAD = 7;
+
+/** Milk does not keep, so it is only ordered from today to a week ahead */
 export function checkMilkDay(day: string) {
-  if (day < today() || day > addDays(today(), 1)) throw bad('Milk can only be ordered for today or tomorrow');
+  if (day < today() || day > addDays(today(), MILK_DAYS_AHEAD)) throw bad(`Milk can only be ordered for today or the next ${MILK_DAYS_AHEAD} days`);
 }
+
+/** The supervisor of indent `i`'s site: whoever is deployed there on the day the milk is needed, else today */
+export const SUPERVISOR = (i = 'i') => {
+  const on = (day: string) => `(SELECT string_agg(DISTINCT e.name, ', ') FROM deployments d JOIN employees e ON e.id=d.employee_id
+    WHERE d.site_id=${i}.site_id AND e.active AND d.from_date<=${day} AND (d.to_date IS NULL OR d.to_date>=${day})
+      AND (e.designation ILIKE '%supervisor%' OR EXISTS (SELECT 1 FROM users su WHERE su.employee_id=e.id AND su.role='SUPERVISOR')))`;
+  return `COALESCE(${on(`${i}.required_date`)}, ${on('CURRENT_DATE')})`;
+};
 
 r.post('/indents', need('indents'), async (req, res) => {
   const siteId = must(num(req.body.site_id), 'Site');
