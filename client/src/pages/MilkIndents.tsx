@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, qs } from '../lib/api';
-import { useApi, useQueryState } from '../lib/hooks';
+import { useApi, useLookups, useQueryState } from '../lib/hooks';
 import { addDays, fmtDate, indentStatus, litres, milkTotals, today } from '../lib/format';
 import { Badge, Card, ErrorBox, Icon, PageHeader, Tabs, useToast } from '../components/ui';
 import { Input } from '../components/Form';
 import { Seg } from '../components/QuickEntry';
 import { SliceBar } from '../components/Filters';
 import { DataTable } from '../components/DataTable';
-import { milkListPdf } from '../lib/documents';
+import { milkByVendor, milkListPdf, type VendorMilk } from '../lib/documents';
 import { useAuth } from '../lib/auth';
 
 const APPROVED = ['APPROVED', 'PARTIAL', 'FULFILLED', 'CLOSED'];
@@ -37,17 +37,23 @@ export default function MilkIndents() {
   const ready = rows.filter((r) => APPROVED.includes(r.status));
   const counted = pending ? rows : rows.filter((r) => !['REJECTED', 'CANCELLED', 'DRAFT'].includes(r.status));
 
-  const pdf = (list: any[]) => milkListPdf(list).catch(() => toast('The PDF could not be created', 'err'));
+  const lk = useLookups();
+  const ofVendor = (g: VendorMilk) => !f.vendor_id || g.ids.includes(Number(f.vendor_id)) || (!g.ids.length && !!g.name);
+  // milk bought at a shop is not ordered from anyone, so there is no list to send
+  const byVendor = milkByVendor(ready.filter((r) => r.vendor_type !== 'LOCAL_MARKET'), lk?.vendors ?? []).filter(ofVendor);
+
+  const pdf = (list: any[], file?: string) => milkListPdf(list, file).catch(() => toast('The PDF could not be created', 'err'));
+  const dayName = span ? `${span.from}-to-${span.to}` : f.day;
+  const vendorPdf = (g: VendorMilk) => pdf(g.rows, `Milk-${g.name || 'no-vendor'}-${dayName}`);
+  /** What the tab and filters show; with a vendor chosen, only the milk that vendor supplies */
+  const shownPdf = () => pdf(f.vendor_id ? milkByVendor(counted, lk?.vendors ?? []).filter(ofVendor).flatMap((g) => g.rows) : counted,
+    `Milk-indents-${pending ? 'pending' : dayName}`);
   const approve = async () => {
     setBusy(true);
     try {
       const ids = chosen.map((r) => r.id);
       await api('/milk/approve', { body: { ids } });
-      toast(`${ids.length} milk indent${ids.length > 1 ? 's' : ''} approved`);
-      // read them back so the list carries the approver's name and final quantities
-      const days = chosen.map((r) => r.required_date).sort();
-      const fresh = await api<any[]>(`/milk/indents${qs({ status: 'APPROVED', from: days[0], to: days[days.length - 1] })}`);
-      await pdf(fresh.filter((r) => ids.includes(r.id)));
+      toast(`${ids.length} milk indent${ids.length > 1 ? 's' : ''} approved. The list for each vendor is under Approved.`);
       setPicked(new Set());
     } catch (e: any) {
       toast(e.message, 'err');
@@ -62,15 +68,15 @@ export default function MilkIndents() {
     <>
       <PageHeader title="Milk indents" subtitle="Daily milk orders from sites, approved by the Ops Head, then delivered by the vendor straight to the site"
         actions={<>
-          {!pending && <button className="btn btn-ghost" disabled={!ready.length} title={ready.length ? undefined : 'No approved milk indents for this day'} onClick={() => pdf(ready)}><Icon name="download" size={16} /> Approved list PDF</button>}
           {allowed('buy_locally', 'edit') && <button className="btn btn-ghost" onClick={() => nav('/milk/local')}><Icon name="store" size={16} /> Buy locally</button>}
           {allowed('milk_indents', 'edit') && <button className="btn" onClick={() => nav('/milk/new')}><Icon name="plus" size={16} /> New milk indent</button>}
         </>} />
       <Tabs value={f.status} onChange={(status) => { setPicked(new Set()); set({ status }); }}
         tabs={[{ value: 'PENDING', label: 'Pending approval' }, { value: 'APPROVED', label: 'Approved' }, { value: 'ALL', label: 'All' }]} />
-      <SliceBar values={f} set={set} show={['region', 'client', 'site', 'vendor']} milkOnly extra={!pending && (
-        <label className="row gap small">Past day <Input type="date" style={{ width: 160 }} max={addDays(today(), -1)} value={!span && f.day < today() ? f.day : ''} onChange={(e) => setDay(e.target.value || tomorrow)} /></label>
-      )} />
+      <SliceBar values={f} set={set} show={['region', 'client', 'site', 'vendor']} milkOnly extra={<>
+        {!pending && <label className="row gap small">Past day <Input type="date" style={{ width: 160 }} max={addDays(today(), -1)} value={!span && f.day < today() ? f.day : ''} onChange={(e) => setDay(e.target.value || tomorrow)} /></label>}
+        <button type="button" className="btn btn-ghost btn-sm" disabled={loading || !lk || !counted.length} onClick={shownPdf}><Icon name="download" size={15} /> Download PDF</button>
+      </>} />
       {!pending && (
         <div className="entry-head">
           <span className="muted small">Needed on</span>
@@ -82,6 +88,21 @@ export default function MilkIndents() {
       {counted.length > 0 && (
         <Card title={`Total ${pending ? 'waiting' : `for ${days}`}: ${litres(counted.reduce((a, r) => a + Number(r.total_qty ?? 0), 0))}`}>
           <div className="stats">{milkTotals(counted).map(([name, v]) => <div key={name} className="stat"><span className="muted">{name}</span><strong>{litres(v)}</strong></div>)}</div>
+        </Card>
+      )}
+      {!pending && lk && byVendor.length > 0 && (
+        <Card title="Approved list by vendor">
+          <ul className="vendor-lists">
+            {byVendor.map((g) => {
+              const sites = new Set(g.rows.map((r) => r.site_id)).size;
+              return (
+                <li key={g.name}>
+                  <div><strong>{g.name || 'No vendor mapped'}</strong><br /><span className="muted small">{sites} {sites === 1 ? 'site' : 'sites'} · {litres(g.rows.reduce((a, r) => a + r.total_qty, 0))}</span></div>
+                  <button type="button" className="btn btn-ghost btn-sm" aria-label={`Download PDF for ${g.name || 'no vendor'}`} onClick={() => vendorPdf(g)}><Icon name="download" size={15} /> PDF</button>
+                </li>
+              );
+            })}
+          </ul>
         </Card>
       )}
       <Card pad={false}>
@@ -106,7 +127,7 @@ export default function MilkIndents() {
       {approver && pending && rows.length > 0 && (
         <div className="action-bar">
           <span className="muted small grow">{chosen.length ? `${chosen.length} selected · ${litres(chosen.reduce((a, r) => a + Number(r.total_qty), 0))}` : 'Tick the indents to approve. Open one to change its quantities.'}</span>
-          <button className="btn" disabled={busy || !chosen.length} onClick={approve}>{busy ? 'Approving…' : 'Approve and download PDF'}</button>
+          <button className="btn" disabled={busy || !chosen.length} onClick={approve}>{busy ? 'Approving…' : 'Approve'}</button>
         </div>
       )}
     </>

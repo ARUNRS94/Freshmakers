@@ -205,6 +205,10 @@ textarea.input { min-height: 70px; resize: vertical; }
 .stats { display: grid; gap: .9rem; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 
 /* ---------------------------------------------------------- slicebar */
+.vendor-lists { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: .5rem; }
+.vendor-lists li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .6rem .75rem; border: 1px solid var(--border); border-radius: 10px; }
+.vendor-lists li > div { min-width: 0; overflow-wrap: anywhere; }
+.vendor-lists .btn { flex: none; }
 .slicebar { display: flex; flex-direction: column; gap: .5rem; }
 .slicebar-toggle { display: none; align-self: flex-start; }
 .slicebar-fields { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }

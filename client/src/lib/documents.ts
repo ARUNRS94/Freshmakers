@@ -79,9 +79,35 @@ function siteText(r: any) {
   return [r.site_code, r.site_name, !plain(r.site_name).includes(plain(r.client_name)) && r.client_name].filter(Boolean).join(' - ');
 }
 
-/** Approved milk indents as one compact list: a row per site, with the litres of each milk added up at the end.
+export interface VendorMilk { name: string; ids: number[]; rows: any[] }
+
+/** Milk indents split by the vendor who supplies them, one list to send to each. An indent with no vendor yet goes by the
+ *  vendors mapped to its site, product by product; where more than one could supply a product it is listed under "A or B". */
+export function milkByVendor(list: any[], vendors: { id: number; item_ids: number[] }[]): VendorMilk[] {
+  const items = new Map(vendors.map((v) => [v.id, v.item_ids]));
+  const groups = new Map<string, VendorMilk>();
+  for (const r of list) {
+    const parts = new Map<string, { who: any[]; lines: any[] }>();
+    for (const l of r.lines ?? []) {
+      let who: any[] = r.vendor_id ? [{ id: r.vendor_id, name: r.vendor_name, address: r.vendor_address, phone: r.vendor_phone }]
+        : (r.site_vendors ?? []).filter((v: any) => !items.get(v.id)?.length || items.get(v.id)!.includes(l.item_id));
+      if (who.length !== 1 && r.vendor_name) who = [{ name: r.vendor_name }]; // already delivered
+      const name = who.map((v) => v.name).join(' or ');
+      if (!parts.has(name)) parts.set(name, { who, lines: [] });
+      parts.get(name)!.lines.push(l);
+    }
+    for (const [name, { who, lines }] of parts) {
+      if (!groups.has(name)) groups.set(name, { name, ids: who.map((v) => v.id).filter(Boolean), rows: [] });
+      const one = who.length === 1 ? who[0] : null;
+      groups.get(name)!.rows.push({ ...r, vendor_name: name || null, vendor_address: one?.address, vendor_phone: one?.phone, site_vendors: [], lines, total_qty: lines.reduce((a, l) => a + Number(l.qty), 0) });
+    }
+  }
+  return [...groups.values()].sort((a, b) => Number(!a.name) - Number(!b.name) || a.name.localeCompare(b.name));
+}
+
+/** Milk indents as one compact list: a row per site, with the litres of each milk added up at the end.
  *  Once a GRN is in, what was ordered is shown beside what was received. */
-export function milkListPdf(list: any[]) {
+export function milkListPdf(list: any[], file?: string) {
   // the vendor on the indent, else the one who delivered, else whoever is mapped to the site
   const withVendor = list.map((r) => {
     if (r.vendor_name) return r;
@@ -102,7 +128,7 @@ export function milkListPdf(list: any[]) {
   // one line per milk, so each quantity sits beside its own milk
   const linesFor = (rs: any[]) => rs.map((r, i) => {
     const ls = (r.lines ?? []).filter((l: any) => Number(l.qty) > 0 || Number(l.qty_fulfilled) > 0);
-    return [i + 1, ...(days.length > 1 ? [fmtDate(r.required_date)] : []), r.indent_no, siteText(r) + (r.notes ? `\nNote: ${r.notes}` : ''),
+    return [i + 1, ...(days.length > 1 ? [fmtDate(r.required_date)] : []), r.indent_no, siteText(r) + (r.notes ? `\nNote: ${r.notes}` : '') + (r.status === 'PENDING' ? '\nNot approved yet' : ''),
       ls.length ? ls.map((l: any) => String(l.item_name)) : ['None'], ls.length ? ls.map((l: any) => litres(l.qty)) : ['0 L'],
       // a dash until the GRN is in
       received ? (gotAny(r) ? ls.map((l: any) => litres(l.qty_fulfilled)) : ['-']) : litres(r.total_qty)];
@@ -129,7 +155,7 @@ export function milkListPdf(list: any[]) {
     // a single indent already shows each milk once
     totals: [...milkTotals(rows).filter(([name, v]) => rows.length > 1 && (v > 0 || got.get(name)! > 0)).map(([name, v]) => [name, litres(v), ...(received ? [litres(got.get(name))] : [])]),
       ['Total milk', litresOf(rows), ...(received ? [gotOf(rows)] : [])]],
-    totalsTitle: 'Total by milk', signatures: ['Prepared by', 'Approved by (Ops Head)', 'Received by (vendor)'], compact: true, filename: `${no}.pdf`,
+    totalsTitle: 'Total by milk', signatures: ['Prepared by', 'Approved by (Ops Head)', 'Received by (vendor)'], compact: true, filename: `${file?.replace(/[^\w-]+/g, '-') ?? no}.pdf`,
   });
 }
 

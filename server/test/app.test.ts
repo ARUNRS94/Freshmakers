@@ -132,6 +132,12 @@ test('vendors are mapped to sites, and milk is only for today or tomorrow', asyn
   // mapping a vendor after the indent was raised still fills them in on the GRN
   await db.query('UPDATE indents SET vendor_id=NULL WHERE id=$1', [there.id]);
   assert.equal((await detail(there.id)).likely_vendor_id, first.id);
+
+  // the vendor filter finds an indent with no vendor yet through the vendor mapped to its site
+  const open = (await raise(site.id, 1)).data.id;
+  await db.query('UPDATE indents SET vendor_id=NULL WHERE id=$1', [open]);
+  const listed = async (v: number) => (await call(`/milk/indents?vendor_id=${v}`)).data.some((x: any) => x.id === open);
+  assert.deepEqual([await listed(local.data.id), await listed(first.id)], [true, false]);
   await call(`/vendors/${local.data.id}`, { method: 'PUT', body: { active: false } });
 });
 

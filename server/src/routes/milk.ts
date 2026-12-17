@@ -15,13 +15,15 @@ r.get('/milk/indents', async (req, res) => {
   const st = String(req.query.status ?? '');
   if (st === 'APPROVED') w.add(`i.status IN ('APPROVED','PARTIAL','FULFILLED','CLOSED')`);
   else if (st) w.add('i.status = ?', st);
-  if (req.query.vendor_id) w.add('?::int = ANY(i.vendor_id || ARRAY(SELECT sr.vendor_id FROM site_receipts sr WHERE sr.indent_id=i.id))', num(req.query.vendor_id));
+  // the vendor on the indent or who delivered; with none on the indent, also whoever is mapped to its site
+  if (req.query.vendor_id) w.add(`?::int = ANY(i.vendor_id || ARRAY(SELECT sr.vendor_id FROM site_receipts sr WHERE sr.indent_id=i.id)
+    || CASE WHEN i.vendor_id IS NULL THEN ARRAY(SELECT (m->>'id')::int FROM json_array_elements(${SITE_VENDORS}) m) END)`, num(req.query.vendor_id));
   if (req.query.from) w.add('i.required_date >= ?', date(req.query.from));
   if (req.query.to) w.add('i.required_date <= ?', date(req.query.to));
   res.json(await q(
     `SELECT i.id, i.indent_no, i.indent_date, i.required_date, i.status, i.current_stage, i.notes, i.site_id, i.vendor_id,
             s.code site_code, s.name site_name, c.name client_name,
-            COALESCE(v.name, (SELECT string_agg(DISTINCT rv.name, ', ') FROM site_receipts sr JOIN vendors rv ON rv.id=sr.vendor_id WHERE sr.indent_id=i.id)) vendor_name, v.phone vendor_phone, v.address vendor_address, ${SITE_VENDORS} site_vendors,
+            COALESCE(v.name, (SELECT string_agg(DISTINCT rv.name, ', ') FROM site_receipts sr JOIN vendors rv ON rv.id=sr.vendor_id WHERE sr.indent_id=i.id)) vendor_name, v.vendor_type, v.phone vendor_phone, v.address vendor_address, ${SITE_VENDORS} site_vendors,
             u.name created_by_name, ap.name approved_by_name, l.lines, l.total_qty
      FROM indents i JOIN sites s ON s.id=i.site_id JOIN clients c ON c.id=s.client_id
      LEFT JOIN vendors v ON v.id=i.vendor_id LEFT JOIN users u ON u.id=i.created_by
