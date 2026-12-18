@@ -61,6 +61,32 @@ function filterOptions(lk: Lookups | null, v: Record<string, string>, milk?: boo
   };
 }
 
+/** From and to dates with quick periods. With `days`, single days too: yesterday, today and tomorrow. */
+export function DateRange({ values: v, set, ahead = 0, days }: { values: Record<string, string>; set: Props['set']; ahead?: number; days?: boolean }) {
+  const end = addDays(today(), ahead);
+  const monthStart = isoDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const single = [{ label: 'Yesterday', day: addDays(today(), -1) }, { label: 'Today', day: today() }, { label: 'Tomorrow', day: addDays(today(), 1) }];
+  return (
+    <div className="date-range">
+      <input type="date" className="input" value={v.from ?? ''} max={v.to} aria-label="From date" onChange={(e) => set({ from: e.target.value })} />
+      <span className="muted">to</span>
+      <input type="date" className="input" value={v.to ?? ''} min={v.from} aria-label="To date" onChange={(e) => set({ to: e.target.value })} />
+      {days && (
+        <div className="seg">
+          {single.map((p) => <button key={p.label} type="button" onClick={() => set({ from: p.day, to: p.day })} className={v.from === p.day && v.to === p.day ? 'active' : ''}>{p.label}</button>)}
+        </div>
+      )}
+      <div className="seg">
+        {PRESETS.map((p) => (
+          <button key={p.label} type="button" onClick={() => set(defaultRange(p.days, ahead))}
+            className={v.from === defaultRange(p.days, ahead).from && v.to === end ? 'active' : ''}>{p.label}</button>
+        ))}
+        <button type="button" onClick={() => set({ from: monthStart, to: end })} className={v.from === monthStart && v.to === end ? 'active' : ''}>MTD</button>
+      </div>
+    </div>
+  );
+}
+
 export function SliceBar({ values: v, set, show, extra, milkOnly, ahead = 0 }: Props) {
   const lk = useLookups();
   const [open, setOpen] = useState(false);
@@ -68,9 +94,6 @@ export function SliceBar({ values: v, set, show, extra, milkOnly, ahead = 0 }: P
   const opts = filterOptions(lk, v, milkOnly);
   const { clients, sites } = opts;
   const active = ['region_id', 'client_id', 'site_id', 'category', 'item_id', 'vendor_id', 'warehouse_id'].filter((k) => v[k]).length;
-  const end = addDays(today(), ahead);
-  const monthStart = isoDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
-
   return (
     <div className={`slicebar ${open ? 'open' : ''}`}>
       <button className="btn btn-ghost btn-sm slicebar-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
@@ -119,20 +142,7 @@ export function SliceBar({ values: v, set, show, extra, milkOnly, ahead = 0 }: P
             {opts.vendors.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </select>
         )}
-        {has('dates') && (
-          <div className="date-range">
-            <input type="date" className="input" value={v.from ?? ''} max={v.to} aria-label="From date" onChange={(e) => set({ from: e.target.value })} />
-            <span className="muted">to</span>
-            <input type="date" className="input" value={v.to ?? ''} min={v.from} aria-label="To date" onChange={(e) => set({ to: e.target.value })} />
-            <div className="seg">
-              {PRESETS.map((p) => (
-                <button key={p.label} type="button" onClick={() => set(defaultRange(p.days, ahead))}
-                  className={v.from === defaultRange(p.days, ahead).from && v.to === end ? 'active' : ''}>{p.label}</button>
-              ))}
-              <button type="button" onClick={() => set({ from: monthStart, to: end })} className={v.from === monthStart && v.to === end ? 'active' : ''}>MTD</button>
-            </div>
-          </div>
-        )}
+        {has('dates') && <DateRange values={v} set={set} ahead={ahead} />}
         {extra}
         {active > 0 && (
           <button className="btn btn-ghost btn-sm" onClick={() => set({ region_id: undefined, client_id: undefined, site_id: undefined, category: undefined, item_id: undefined, vendor_id: undefined, warehouse_id: undefined })}>

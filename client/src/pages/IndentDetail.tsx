@@ -9,6 +9,7 @@ import { useAuth } from '../lib/auth';
 import { milkListPdf, siteGrnPdf } from '../lib/documents';
 import { LitreInput } from '../components/LitreInput';
 import { PhotoButton } from '../components/GrnPhotos';
+import { EditGrn, EditIndent } from '../components/AdminEdit';
 
 export default function IndentDetail() {
   const { id } = useParams();
@@ -22,6 +23,8 @@ export default function IndentDetail() {
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [editGrn, setEditGrn] = useState<number | null>(null);
 
   if (loading && !d) return <Spinner />;
   if (!d) return <ErrorBox>{error}</ErrorBox>;
@@ -47,7 +50,7 @@ export default function IndentDetail() {
 
   const milk = d.kind === 'MILK';
   const local: boolean = d.bought_locally;
-  // milk shows as litres and millilitres
+  const admin = user?.role === 'ADMIN';
   const qty = (v: unknown, uom?: string) => (milk && v !== null && v !== undefined ? litres(v) : plainQty(v, uom));
   const milkPdf = () => milkListPdf([{ ...d, approved_by_name: d.approvals.filter((a: any) => a.action === 'APPROVE').pop()?.user_name,
     lines: d.lines.map((l: any) => ({ ...l, qty: l.qty_approved ?? l.qty_requested })), total_qty: d.lines.reduce((a: number, l: any) => a + Number(l.qty_approved ?? l.qty_requested), 0) }]);
@@ -61,6 +64,7 @@ export default function IndentDetail() {
       <PageHeader back={milk ? `/milk?status=ALL&day=${d.required_date}` : base} title={<>{d.indent_no} <Badge>{indentStatus(d.status)}</Badge> <Badge tone={d.route === 'DIRECT' ? 'teal' : 'blue'}>{local ? 'Bought locally' : d.route === 'DIRECT' ? 'Direct from vendor' : 'Via warehouse'}</Badge></>} subtitle={`${d.site_name} · ${d.client_name}`}
         actions={<>
           {d.status === 'DRAFT' && <Link className="btn btn-ghost" to={`${base}/${id}/edit`}>Edit</Link>}
+          {admin && d.status !== 'DRAFT' && <button className="btn btn-ghost" onClick={() => setEditing(true)}>Edit</button>}
           {d.status === 'DRAFT' && <button className="btn" disabled={busy} onClick={() => act('submit')}>Submit</button>}
           {milk && ['APPROVED', 'PARTIAL', 'FULFILLED', 'CLOSED'].includes(d.status) && <button className="btn btn-ghost" onClick={milkPdf}>PDF</button>}
           {d.permissions.canReceive && <button className="btn" onClick={() => nav(`${base}/${id}/receive`)}>Record site GRN</button>}
@@ -108,7 +112,7 @@ export default function IndentDetail() {
                     <td className="ta-right" data-label="Requested">{qty(l.qty_requested, l.uom)}</td>
                     <td className="ta-right" data-label="Approved">
                       {d.permissions.canApprove && milk ? (
-                        <LitreInput label={`Approve ${l.item_name}`} value={approved[l.id] ?? String(need)} onChange={(v) => setApproved({ ...approved, [l.id]: v || '0' })} />
+                        <LitreInput label={`Approve ${l.item_name}`} value={approved[l.id] ?? String(need)} onChange={(v) => setApproved({ ...approved, [l.id]: v })} />
                       ) : d.permissions.canApprove ? (
                         <input className="input" style={{ maxWidth: 110 }} type="number" min="0" step="any" inputMode="decimal" aria-label={`Approve ${l.item_name}`}
                           value={approved[l.id] ?? String(need)} onChange={(e) => setApproved({ ...approved, [l.id]: e.target.value })} />
@@ -142,7 +146,7 @@ export default function IndentDetail() {
               <li key={a.id}>
                 <span className={`tl-dot ${a.action === 'REJECT' || a.action === 'CANCEL' ? 'red' : ''}`} />
                 <div>
-                  <strong>{a.action.replace('_', ' ').toLowerCase().replace(/^./, (c: string) => c.toUpperCase())}</strong> by {a.user_name} <span className="muted">({ROLE_LABEL[a.stage] ?? a.stage})</span>
+                  <strong>{a.action === 'EDIT' ? 'Edited' : a.action.replace('_', ' ').toLowerCase().replace(/^./, (c: string) => c.toUpperCase())}</strong> by {a.user_name} <span className="muted">({ROLE_LABEL[a.stage] ?? a.stage})</span>
                   <div className="muted small">{fmtDateTime(a.acted_at)}{a.comment && ` · “${a.comment}”`}</div>
                 </div>
               </li>
@@ -176,7 +180,8 @@ export default function IndentDetail() {
                     <td data-label="Received">{fmtDateAt(r.receipt_date, r.receipt_time)}</td>
                     <td data-label="Vendor">{r.vendor_name}</td>
                     <td data-label="Remarks" style={{ whiteSpace: 'pre-wrap' }}>{r.notes ?? <span className="muted">—</span>}</td>
-                    <td><PhotoButton base={`/site-receipts/${r.id}`} ids={r.photos} /> <button className="btn btn-ghost btn-sm" onClick={() => api(`/site-receipts/${r.id}`).then(siteGrnPdf)}>PDF</button></td>
+                    <td><PhotoButton base={`/site-receipts/${r.id}`} ids={r.photos} /> <button className="btn btn-ghost btn-sm" onClick={() => api(`/site-receipts/${r.id}`).then(siteGrnPdf)}>PDF</button>
+                      {admin && <> <button className="btn btn-ghost btn-sm" onClick={() => setEditGrn(r.id)}>Edit</button></>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -184,6 +189,8 @@ export default function IndentDetail() {
           </div>
         </Card>
       )}
+      {admin && <EditIndent d={d} open={editing} onClose={() => setEditing(false)} onSaved={reload} />}
+      {admin && <EditGrn id={editGrn} milk={milk} open={editGrn !== null} onClose={() => setEditGrn(null)} onSaved={reload} />}
       <Modal open={!!dialog} onClose={() => setDialog(null)} title={{ reject: 'Reject indent', 'send-back': 'Send back for changes', cancel: 'Cancel indent', close: 'Close indent' }[dialog ?? 'reject']}
         footer={<>
           <button className="btn btn-ghost" onClick={() => setDialog(null)}>Back</button>

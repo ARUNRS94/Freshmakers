@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pool } from '../src/lib/db.js';
+import { pool, tx } from '../src/lib/db.js';
+import { rewriteSiteReceipt } from '../src/lib/receipts.js';
+import { refreshIndent } from '../src/lib/stock.js';
 import { MODULES, type ModuleDef } from '../src/lib/access.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -26,6 +28,28 @@ async function syncAccessDefaults() {
   }
 }
 
+/** Milk is counted in whole litres. Milk saved with ml (such as 55 L 55 ml) is cut back to its litres, at least 1 L,
+ *  through the same correction an admin makes, so stock, vendor bills and indents follow. Does nothing once all are whole. */
+async function wholeLitres() {
+  const whole = (v: number) => Math.max(1, Math.trunc(v));
+  const grns = (await pool.query(`SELECT l.receipt_id, json_agg(json_build_object('id', l.id, 'qty', l.qty)) ls FROM site_receipt_lines l JOIN items i ON i.id=l.item_id
+     WHERE i.is_milk AND l.qty <> trunc(l.qty) GROUP BY 1 ORDER BY 1`)).rows;
+  for (const g of grns)
+    await tx((c) => rewriteSiteReceipt(c, g.receipt_id, { lines: g.ls.map((l: any) => ({ id: l.id, qty: whole(Number(l.qty)) })) }));
+  const ind = (await pool.query(`SELECT DISTINCT l.indent_id FROM indent_lines l JOIN items i ON i.id=l.item_id
+     WHERE i.is_milk AND (l.qty_requested <> trunc(l.qty_requested) OR l.qty_approved <> trunc(l.qty_approved))`)).rows;
+  for (const { indent_id } of ind)
+    await tx(async (c) => {
+      await c.query(`UPDATE indent_lines l SET qty_requested = GREATEST(1, trunc(l.qty_requested)), qty_approved = CASE WHEN l.qty_approved > 0 THEN GREATEST(1, trunc(l.qty_approved)) ELSE l.qty_approved END
+                     FROM items i WHERE i.id=l.item_id AND i.is_milk AND l.indent_id=$1`, [indent_id]);
+      await refreshIndent(c, indent_id);
+    });
+  const rest = (await pool.query(`SELECT (SELECT COUNT(*) FROM local_purchase_lines l JOIN items i ON i.id=l.item_id WHERE i.is_milk AND l.qty <> trunc(l.qty))::int lp,
+     (SELECT COUNT(*) FROM stock_ledger l JOIN items i ON i.id=l.item_id WHERE i.is_milk AND l.qty <> trunc(l.qty))::int ledger`)).rows[0];
+  if (grns.length || ind.length) console.log(`Milk in whole litres: ${grns.length} site GRN(s) and ${ind.length} indent(s) corrected`);
+  if (rest.lp || rest.ledger) console.log(`Milk still with ml: ${rest.lp} local purchase line(s), ${rest.ledger} stock entries (consumption, counts)`);
+}
+
 async function main() {
   const reset = process.argv.includes('--reset');
   const exists = (await pool.query(`SELECT to_regclass('public.users') t`)).rows[0].t;
@@ -43,6 +67,7 @@ async function main() {
     console.log(`Applied ${file}`);
   }
   await syncAccessDefaults();
+  await wholeLitres();
 }
 
 main()

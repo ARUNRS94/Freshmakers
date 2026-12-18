@@ -6,13 +6,13 @@ export const money = (v: unknown, decimals = false) => (v === null || v === unde
 export const qty = (v: unknown, uom?: string) => (v === null || v === undefined || v === '' ? '—' : `${numf.format(Number(v))}${uom ? ' ' + uom : ''}`);
 export const num = (v: unknown) => (v === null || v === undefined || v === '' ? '—' : numf.format(Number(v)));
 
-/** Litres as people say them: 12.5 is "12 L 500 ml" */
+/** Litres, e.g. "12 L". Milk is entered in whole litres; averages can still have decimals. */
 export function litres(v: unknown) {
-  const ml = Math.round(Number(v ?? 0) * 1000);
-  const a = Math.abs(ml);
-  const l = Math.floor(a / 1000);
-  return (ml < 0 ? '-' : '') + ([l ? `${l.toLocaleString('en-IN')} L` : '', a % 1000 ? `${a % 1000} ml` : ''].filter(Boolean).join(' ') || '0 L');
+  return `${numf.format(Number(v ?? 0))} L`;
 }
+
+/** Whether a milk quantity is a whole number of litres above zero */
+export const wholeLitres = (v: unknown) => /^\d+$/.test(String(v ?? '').trim()) && Number(v) > 0;
 
 /** Litres of each milk across some indents, by name */
 export function milkTotals(indents: any[], field = 'qty'): [string, number][] {

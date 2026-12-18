@@ -47,7 +47,8 @@ export default function SiteGrnForm() {
     setVals(Object.fromEntries(d.lines.map((l: any) => {
       const pending = Math.max(0, (l.qty_approved ?? l.qty_requested) - l.qty_fulfilled);
       const std = lk.items.find((i) => i.id === l.item_id)?.std_purchase_rate ?? 0;
-      return [l.id, { q: pending ? String(Math.round(pending * 1000) / 1000) : '', r: String(std) }];
+      const left = d.kind === 'MILK' ? Math.floor(pending) : Math.round(pending * 1000) / 1000; // milk in whole litres
+      return [l.id, { q: left > 0 ? String(left) : '', r: String(std) }];
     })));
   }, [d, lk]);
 

@@ -25,12 +25,13 @@ r.get('/dashboard', async (req, res) => {
   };
   const kinds = indentKinds(req.user);
 
-  // ---- indents raised in the period, valued at the rate paid, else the agreed rate, else the item's standard rate
+  // ---- indents needed in the period (the day milk is wanted, which GRNs match up with),
+  //      valued at the rate paid, else the agreed rate, else the item's standard rate
   const wi = siteFilters(req, new Where());
   wi.add('i.kind = ANY(?)', kinds);
   wi.add(`i.status NOT IN ('DRAFT','REJECTED','CANCELLED')`);
-  wi.add('i.indent_date >= ?', from);
-  wi.add('i.indent_date <= ?', to);
+  wi.add('i.required_date >= ?', from);
+  wi.add('i.required_date <= ?', to);
   byItem(wi);
   const raised = await q<{ uom: string; qty: number; value: number; ids: number[] }>(
     `SELECT it.uom, SUM(x.qty) qty, SUM(x.qty * COALESCE(paid.rate, agreed.rate, it.std_purchase_rate, 0)) value, array_agg(DISTINCT i.id) ids
@@ -372,6 +373,7 @@ const REPORTS: Record<string, ReportDef> = {
                  COALESCE(v.name, (SELECT string_agg(DISTINCT rv.name, ', ') FROM site_receipts sr JOIN site_receipt_lines sl ON sl.receipt_id=sr.id JOIN vendors rv ON rv.id=sr.vendor_id WHERE sl.indent_line_id=l.id), 'Not delivered yet') vendor, i.name item, i.uom, CASE x.status WHEN 'PARTIAL' THEN 'Fulfilled with less qty' ELSE x.status::text END status, x.id indent_id,
                  l.qty_requested, COALESCE(l.qty_approved,l.qty_requested) qty_approved, l.qty_fulfilled,
                  l.qty_fulfilled * COALESCE((SELECT SUM(sl.qty*sl.rate)/NULLIF(SUM(sl.qty),0) FROM site_receipt_lines sl WHERE sl.indent_line_id=l.id), i.std_purchase_rate, 0) purchase_value,
+                 (SELECT MIN(sl.rate) FROM site_receipt_lines sl WHERE sl.indent_line_id=l.id) rate_min, (SELECT MAX(sl.rate) FROM site_receipt_lines sl WHERE sl.indent_line_id=l.id) rate_max,
                  CASE WHEN x.status IN ('PENDING','APPROVED','PARTIAL') THEN GREATEST(COALESCE(l.qty_approved,l.qty_requested)-l.qty_fulfilled,0) ELSE 0 END qty_pending
           FROM indents x JOIN indent_lines l ON l.indent_id=x.id ${SITE_JOIN.replace(/X\./g, 'x.')} JOIN items i ON i.id=l.item_id
           LEFT JOIN vendors v ON v.id=x.vendor_id {where} AND i.is_milk AND x.status NOT IN ('DRAFT','CANCELLED','REJECTED')`,
@@ -382,8 +384,11 @@ const REPORTS: Record<string, ReportDef> = {
     measures: { indents: 'COUNT(DISTINCT indent_id)', litres_ordered: 'SUM(qty_requested)', litres_approved: 'SUM(qty_approved)',
       litres_delivered: 'SUM(qty_fulfilled)', litres_pending: 'SUM(qty_pending)',
       delivered_pct: 'ROUND(100*SUM(LEAST(qty_fulfilled,qty_approved))/NULLIF(SUM(qty_approved),0),1)',
+      // the rate on the GRNs themselves, not an average: one rate, or the lowest and highest when they differ (text)
+      purchase_rate: `CASE WHEN MIN(rate_min) = MAX(rate_max) THEN to_char(MIN(rate_min), 'FM9999990.00')
+        ELSE to_char(MIN(rate_min), 'FM9999990.00') || ' – ' || to_char(MAX(rate_max), 'FM9999990.00') END`,
       // rate on the GRN x litres delivered, before GST
-      avg_purchase_rate: 'ROUND(SUM(purchase_value)/NULLIF(SUM(qty_fulfilled),0),2)', purchase_value: 'ROUND(SUM(purchase_value),2)' },
+      purchase_value: 'ROUND(SUM(purchase_value),2)' },
   },
   milk_purchases: {
     label: 'Milk: purchases by vendor', group: 'milk',

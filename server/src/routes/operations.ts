@@ -4,7 +4,8 @@ import type { PoolClient } from 'pg';
 import { q, one, pool, tx, Where, nextDocNo, setting, type Db } from '../lib/db.js';
 import { need, assertSite, canAccessSite, canSeeIndent, indentKinds, hasAccess, siteFilters, type Role, type AuthUser } from '../lib/auth.js';
 import { bad, forbidden, notFound, date, num, must, today, addDays, arrivalTime, lines } from '../lib/http.js';
-import { WAITING, postLedger, stockQty, avgCost, ensureStock, vendorRate, clientRate, refreshIndent, audit, customerTermsDays, assertVendorServes, assertVendorSupplies } from '../lib/stock.js';
+import { WAITING, postLedger, stockQty, avgCost, ensureStock, vendorRate, clientRate, refreshIndent, audit, customerTermsDays, assertVendorServes, assertVendorSupplies, assertWholeLitres } from '../lib/stock.js';
+import { rewriteSiteReceipt } from '../lib/receipts.js';
 import { photoIds, savePhotos, sendPhoto } from '../lib/photos.js';
 
 const r = Router();
@@ -119,6 +120,7 @@ async function validateIndentLines(c: PoolClient, ls: any[]) {
     if (seen.has(Number(l.item_id))) throw bad('An item appears twice in the indent');
     seen.add(Number(l.item_id));
   }
+  await assertWholeLitres(c, ls.map((l) => ({ item_id: l.item_id, qty: l.qty_requested })));
 }
 
 export async function submitIndent(c: PoolClient, ind: any, user: AuthUser) {
@@ -237,6 +239,89 @@ r.put('/indents/:id', need('indents'), async (req, res) => {
   res.json({ ok: true });
 });
 
+/** An admin corrects an indent at any stage: the day it is needed, the note, and each product's quantity.
+ *  Products with nothing received can be taken off, and products of the same kind added. Status follows what was received. */
+r.put('/indents/:id/admin', async (req, res) => {
+  if (req.user.role !== 'ADMIN') throw forbidden('Only an admin can edit an indent once it is submitted');
+  await tx(async (c) => {
+    const ind = await loadIndent(Number(req.params.id), req.user, c);
+    const day = must(date(req.body.required_date), 'Needed on');
+    const approvedStage = !['DRAFT', 'PENDING'].includes(ind.status);
+    const old = await q<any>(`SELECT l.*, it.name, it.uom FROM indent_lines l JOIN items it ON it.id=l.item_id WHERE l.indent_id=$1`, [ind.id], c);
+    const ls = lines<any>(req.body.lines).map((l) => {
+      const was = l.id ? old.find((o) => o.id === Number(l.id)) : undefined;
+      if (l.id && !was) throw bad('That line is not on this indent');
+      const approved = approvedStage && l.qty_approved !== undefined && l.qty_approved !== null && l.qty_approved !== '' ? Number(l.qty_approved) : null;
+      return { id: was?.id as number | undefined, item_id: was ? Number(was.item_id) : Number(l.item_id), requested: Number(l.qty_requested), approved, was };
+    });
+    for (const l of ls) {
+      if (!l.item_id || !(l.requested > 0)) throw bad('Each product needs a quantity greater than 0');
+      if (l.approved !== null && !(l.approved >= 0)) throw bad('Approved quantity cannot be negative');
+    }
+    if (new Set(ls.map((l) => l.item_id)).size !== ls.length) throw bad('A product appears twice');
+    await assertWholeLitres(c, ls.flatMap((l) => [{ item_id: l.item_id, qty: l.requested }, ...(l.approved !== null ? [{ item_id: l.item_id, qty: l.approved }] : [])]));
+    const added = ls.filter((l) => !l.id);
+    if (added.length) {
+      const routes = await itemRoutes(c, added.map((l) => l.item_id));
+      const want = ind.kind === 'MILK' ? 'MILK' : ind.route;
+      const wrong = added.filter((l) => (routes.get(l.item_id) ?? 'WAREHOUSE') !== want);
+      if (wrong.length) throw bad(ind.kind === 'MILK' ? 'Only milk products can be added to a milk indent' : 'That product is supplied another way, so it goes on a separate indent');
+    }
+    const changes: string[] = [];
+    const removed = old.filter((o) => !ls.some((l) => l.id === o.id));
+    for (const o of removed) {
+      const used = await one<{ n: number }>('SELECT COUNT(*)::int n FROM site_receipt_lines WHERE indent_line_id=$1', [o.id], c);
+      if (Number(o.qty_fulfilled) > 0 || used!.n > 0) throw bad(`${o.name} has been received, so it cannot be taken off. Change its quantity instead.`);
+      await c.query('DELETE FROM indent_lines WHERE id=$1', [o.id]);
+      changes.push(`${o.name} taken off`);
+    }
+    const show = (v: unknown, uom: string) => `${Number(v)} ${uom === 'LTR' ? 'L' : uom}`;
+    for (const l of ls) {
+      if (l.was) {
+        const before = { r: Number(l.was.qty_requested), a: l.was.qty_approved === null ? null : Number(l.was.qty_approved) };
+        if (before.r === l.requested && before.a === l.approved) continue;
+        await c.query('UPDATE indent_lines SET qty_requested=$2, qty_approved=$3 WHERE id=$1', [l.id, l.requested, l.approved]);
+        if (before.r !== l.requested) changes.push(`${l.was.name} requested ${show(before.r, l.was.uom)} to ${show(l.requested, l.was.uom)}`);
+        if (before.a !== l.approved) changes.push(`${l.was.name} approved ${before.a === null ? 'as requested' : show(before.a, l.was.uom)} to ${l.approved === null ? 'as requested' : show(l.approved, l.was.uom)}`);
+      } else {
+        await c.query(`INSERT INTO indent_lines(indent_id,item_id,qty_requested,qty_approved,stock_at_request) VALUES ($1,$2,$3,$4,$5)`,
+          [ind.id, l.item_id, l.requested, l.approved, await stockQty(c, { site_id: ind.site_id }, l.item_id)]);
+        const it = await one<{ name: string; uom: string }>('SELECT name, uom FROM items WHERE id=$1', [l.item_id], c);
+        changes.push(`${it?.name} added, ${show(l.requested, it?.uom ?? '')}`);
+      }
+    }
+    if (!ls.length) throw bad('An indent needs at least one product');
+    const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() || null : ind.notes;
+    const was = String(ind.required_date);
+    if (was !== day) changes.unshift(`Needed on ${was} to ${day}`);
+    if ((ind.notes ?? null) !== notes) changes.push('Note changed');
+    if (!changes.length) return;
+    await c.query('UPDATE indents SET required_date=$2, notes=$3 WHERE id=$1', [ind.id, day, notes]);
+    await c.query(`INSERT INTO indent_approvals(indent_id,stage,action,comment,user_id) VALUES ($1,$2,'EDIT',$3,$4)`, [ind.id, req.user.role, changes.join('; '), req.user.id]);
+    await refreshIndent(c, ind.id);
+  });
+  res.json({ ok: true });
+});
+
+/** An admin corrects a site GRN: date, time, bill number, remarks, and each product's quantity and rate.
+ *  The site's stock, the vendor bill and the indent follow. */
+r.put('/site-receipts/:id', async (req, res) => {
+  if (req.user.role !== 'ADMIN') throw forbidden('Only an admin can edit a GRN');
+  const sr = await one<any>('SELECT site_id FROM site_receipts WHERE id=$1', [req.params.id]);
+  if (!sr) throw notFound('Site GRN');
+  assertSite(req.user, sr.site_id);
+  const day = date(req.body.receipt_date);
+  if (day && day > today()) throw bad('Receipt date cannot be in the future');
+  const time = req.body.receipt_time === undefined ? undefined : req.body.receipt_time ? arrivalTime(req.body.receipt_time, day ?? today()) : null;
+  const out = await tx((c) => rewriteSiteReceipt(c, Number(req.params.id), {
+    receipt_date: day, receipt_time: time,
+    bill_no: req.body.bill_no === undefined ? undefined : String(req.body.bill_no ?? '').trim() || null,
+    notes: req.body.notes === undefined ? undefined : remarks(req.body.notes),
+    lines: lines<any>(req.body.lines).map((l) => ({ id: Number(l.id), qty: l.qty === undefined ? undefined : Number(l.qty), rate: l.rate === undefined ? undefined : Number(l.rate) })),
+  }));
+  res.json(out);
+});
+
 /* ======================================= SITE GRN for direct-from-vendor indents */
 r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
   const vendorId = must(num(req.body.vendor_id), 'Vendor');
@@ -272,6 +357,7 @@ r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
       const il = await one<any>(`SELECT il.*, it.name, it.uom, it.gst_rate, it.std_purchase_rate FROM indent_lines il JOIN items it ON it.id=il.item_id
                                  WHERE il.id=$1 AND il.indent_id=$2`, [l.indent_line_id, ind.id], c);
       if (!il) throw bad('That item is not on this indent');
+      await assertWholeLitres(c, [{ item_id: il.item_id, qty }]);
       const pending = Number(il.qty_approved ?? il.qty_requested) - Number(il.qty_fulfilled);
       if (qty > pending * 1.1 + 1e-9) throw bad(`${il.name}: received ${qty} but only ${pending} ${il.uom} is pending`);
       // the agreed rate always applies; a rate is only taken from the person receiving when there is none
@@ -360,6 +446,8 @@ r.post('/indents/:id/:action', async (req, res) => {
         for (const l of req.body?.lines ?? []) {
           if (l.qty_approved == null || l.qty_approved === '') continue;
           if (Number(l.qty_approved) < 0) throw bad('Approved quantity cannot be negative');
+          const line = await one<{ item_id: number }>('SELECT item_id FROM indent_lines WHERE id=$1 AND indent_id=$2', [l.id, ind.id], c);
+          if (line) await assertWholeLitres(c, [{ item_id: line.item_id, qty: l.qty_approved }]);
           await c.query('UPDATE indent_lines SET qty_approved=$3 WHERE id=$1 AND indent_id=$2', [l.id, ind.id, l.qty_approved]);
         }
         const ch = await chainFor(ind);
@@ -623,6 +711,7 @@ async function recordLocalPurchase(c: PoolClient, user: AuthUser, { siteId, whId
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
     [no, day, vendorId, siteId, whId, indentId, body.reason ?? 'SHORTAGE', body.bill_no || null, mode,
       body.purchased_by ?? user.name, body.notes ?? null, user.id, at], c);
+  await assertWholeLitres(c, ls);
   let amount = 0;
   const billLines = [];
   for (const l of ls) {

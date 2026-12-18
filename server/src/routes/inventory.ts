@@ -304,7 +304,7 @@ r.get('/planner', async (req, res) => {
         UNION SELECT site_id, item_id FROM site_item_settings),
      base AS (
      SELECT s.id site_id, s.name site_name, c.name client_name, rg.name region_name, i.id item_id, i.name item_name, i.category, i.uom,
-            i.min_order_qty,
+            i.min_order_qty, i.is_milk,
             COALESCE(st.qty,0) stock, COALESCE(tr.in_transit,0) in_transit, COALESCE(pi.pending,0) pending_indent,
             COALESCE(sis.reorder_level, i.reorder_level) reorder_level, sis.max_level,
             ROUND(COALESCE(cons.used,0) / ${lb}::numeric, 3) avg_daily_use
@@ -322,7 +322,8 @@ r.get('/planner', async (req, res) => {
                 GROUP BY 1,2) cons ON cons.site_id=k.site_id AND cons.item_id=k.item_id
      ${w.sql})
      SELECT *, ROUND(avg_daily_use * ${cv}::numeric, 3) required_qty,
-            GREATEST(0, ROUND(avg_daily_use * ${cv}::numeric + reorder_level - stock - in_transit - pending_indent, 3)) suggested_qty
+            GREATEST(0, CASE WHEN is_milk THEN CEIL(avg_daily_use * ${cv}::numeric + reorder_level - stock - in_transit - pending_indent)
+              ELSE ROUND(avg_daily_use * ${cv}::numeric + reorder_level - stock - in_transit - pending_indent, 3) END) suggested_qty
      FROM base ORDER BY client_name, site_name, category, item_name`, w.params);
   const onlyShort = req.query.only_short !== 'false';
   res.json({ for_date: forDate, cover_days: cover, lookback_days: lookback,

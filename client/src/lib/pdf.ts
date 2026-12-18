@@ -7,7 +7,7 @@ export interface PdfColumn {
   nowrap?: boolean;
   /** Fixed width in mm (compact documents) */
   width?: number;
-  /** Quantities such as "5 L 500 ml": litres line up under litres and ml under ml (compact documents) */
+  /** Quantities such as "5 L", one per product line, right-aligned (compact documents) */
   litres?: boolean;
 }
 
@@ -110,10 +110,6 @@ function compactBody(doc: Doc, autoTable: typeof import('jspdf-autotable').defau
   const n = d.columns.length;
   const asLines = (v: PdfCell) => (Array.isArray(v) ? v : String(v ?? '').split('\n'));
   const sections: NonNullable<PdfDoc['sections']> = d.sections ?? [{ title: '', rows: d.rows }];
-  // room for the ml only when something on the list has any
-  const anyMl = [...sections.flatMap((sec) => sec.rows.flatMap((r) => r.filter((_, i) => d.columns[i].litres).flatMap(asLines))), ...(d.totals ?? []).flatMap((t) => t.slice(1))].some((t) => / ml$/.test(t));
-  doc.setFont('helvetica', 'bold').setFontSize(SIZE);
-  const mlRoom = anyMl ? doc.getTextWidth(' 888 ml') : 0;
 
   /** A product name too long for its column takes two lines, so the quantities beside it skip one too */
   const fit = (row: PdfCell[]): string[][] => {
@@ -129,10 +125,7 @@ function compactBody(doc: Doc, autoTable: typeof import('jspdf-autotable').defau
     doc.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(SIZE).setTextColor(0);
     const right = cell.x + cell.width - SIDE;
     lines.forEach((t, k) => {
-      const [, l, ml] = /^(.*? L)?\s*(\d+ ml)?$/.exec(t) ?? [null, t, undefined];
-      const base = cell.y + PAD + (SIZE / doc.internal.scaleFactor) * 0.85 + k * LINE;
-      if (l) doc.text(l, right - mlRoom, base, { align: 'right' });
-      if (ml) doc.text(ml, right, base, { align: 'right' });
+      if (t) doc.text(t, right, cell.y + PAD + (SIZE / doc.internal.scaleFactor) * 0.85 + k * LINE, { align: 'right' });
     });
   };
   // every width is fixed, so the totals table has the same column edges as the list

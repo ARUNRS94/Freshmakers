@@ -2,9 +2,9 @@ import { Link } from 'react-router-dom';
 import { useApi, useQueryState } from '../lib/hooks';
 import { qs } from '../lib/api';
 import { fmtDate, litres, money, num, qty } from '../lib/format';
-import { ErrorBox, Icon, Kpi, PageHeader, Spinner } from '../components/ui';
+import { Card, ErrorBox, Icon, Kpi, PageHeader, Spinner } from '../components/ui';
 import { QUICK } from '../components/Layout';
-import { SliceBar, defaultRange } from '../components/Filters';
+import { DateRange, SliceBar, defaultRange } from '../components/Filters';
 import { useAuth } from '../lib/auth';
 
 /** A quantity per unit, since litres and kilos cannot be added together */
@@ -24,13 +24,16 @@ export default function Dashboard() {
           {quick.map((i) => <Link key={i.to} to={i.to} className="quick-tile"><Icon name={i.icon} size={22} /> {i.label}</Link>)}
         </div>
       )}
-      <SliceBar values={f} set={set} show={['region', 'client', 'site', 'category', 'item', 'dates']} />
+      <Card className="dash-dates">
+        <DateRange values={f} set={set} days />
+      </Card>
+      <SliceBar values={f} set={set} show={['region', 'client', 'site', 'category', 'item']} />
       <ErrorBox>{error}</ErrorBox>
       {loading && !d ? <Spinner /> : d && (
         <div className="kpis">
-          <Kpi label="Total indent qty" value={inUnits(d.indent.qty)} sub={`${num(d.indent.n)} ${d.indent.n === 1 ? 'indent' : 'indents'} raised`} icon="clipboard" tone="blue" />
-          <Kpi label="GRN qty" value={inUnits(d.grn.qty)} sub="received at sites" icon="truck" tone="teal" />
-          <Kpi label="Open indents" value={num(d.open.n)} sub={d.open.overdue > 0 ? <span className="text-red">{d.open.overdue} overdue</span> : 'awaiting approval or delivery'} icon="alert" tone="amber" to={openIndents} />
+          <Kpi label="Total indent qty" value={inUnits(d.indent.qty)} sub={`${num(d.indent.n)} ${d.indent.n === 1 ? 'indent' : 'indents'} needed in these dates`} icon="clipboard" tone="blue" />
+          <Kpi label="GRN qty" value={inUnits(d.grn.qty)} sub="received at sites in these dates" icon="truck" tone="teal" />
+          <Kpi label="Open indents" value={num(d.open.n)} sub={d.open.overdue > 0 ? <span className="text-red">{d.open.overdue} overdue</span> : 'right now, any date'} icon="alert" tone="amber" to={openIndents} />
           <Kpi label="GRN value" value={money(d.grn.value)} sub="before GST" icon="rupee" tone="green" />
           <Kpi label="Total indent value" value={money(d.indent.value)} sub="at agreed rates, before GST" icon="rupee" tone="blue" />
         </div>

@@ -40,10 +40,11 @@ r.get('/milk/indents', async (req, res) => {
 async function readBody(c: PoolClient, body: any, siteId: number) {
   const day = must(date(body.required_date), 'Required date');
   checkMilkDay(day);
-  const ls = lines<any>(body.lines).map((l) => ({ item_id: Number(l.item_id), qty: Math.round(Number(l.qty) * 1000) / 1000 }));
+  const ls = lines<any>(body.lines).map((l) => ({ item_id: Number(l.item_id), qty: Number(l.qty) }));
   if (ls.some((l) => !l.item_id || !(l.qty > 0))) throw bad('Each milk product needs a quantity greater than 0');
   const ids = ls.map((l) => l.item_id);
   if (new Set(ids).size !== ids.length) throw bad('A milk product appears twice');
+  if (ls.some((l) => !Number.isInteger(l.qty))) throw bad('Milk is ordered in whole litres, without ml');
   const milk = await q<{ id: number }>('SELECT id FROM items WHERE id = ANY($1) AND is_milk AND active', [ids], c);
   if (milk.length !== ids.length) throw bad('Only milk products can go on a milk indent');
   // a site with vendors mapped to it orders only what they supply; a vendor with no products listed supplies any

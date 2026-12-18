@@ -30,6 +30,7 @@ const signIn = async (login: string, password: string) => (await call('/auth/log
 async function makeUser(role: string, scope: object) {
   const username = `${role.toLowerCase()}_t`;
   const made = await call('/users', { body: { name: username, username, role, password: 'Temp-pass-1', ...scope } });
+  if (made.status === 409) return signIn(username, 'Test-pass-2'); // made by an earlier test
   assert.equal(made.status, 201, JSON.stringify(made.data));
   const first = await signIn(username, 'Temp-pass-1');
   return (await call('/auth/change-password', { token: first, body: { current: 'Temp-pass-1', next: 'Test-pass-2' } })).data.token as string;
@@ -74,9 +75,10 @@ test('milk: raise, approve, receive, bill, use', async () => {
   const [site, other] = lk.sites;
   const barista = await makeUser('BARISTA', { site_ids: [site.id] });
   const ops = await makeUser('OPS_HEAD', { region_id: site.region_id });
-  const body = { site_id: site.id, required_date: day(1), lines: [{ item_id: milk.id, qty: 2.25 }] };
+  const body = { site_id: site.id, required_date: day(1), lines: [{ item_id: milk.id, qty: 2 }] };
 
   assert.equal((await call('/milk/indents', { token: barista, body: { ...body, site_id: other.id } })).status, 403);
+  assert.match((await call('/milk/indents', { token: barista, body: { ...body, lines: [{ item_id: milk.id, qty: 2.25 }] } })).data.error, /whole litres/, 'no ml');
   const ind = await call('/milk/indents', { token: barista, body });
   assert.equal(ind.status, 201);
   assert.equal((await call('/milk/approve', { token: barista, body: { ids: [ind.data.id] } })).status, 403);
@@ -86,14 +88,15 @@ test('milk: raise, approve, receive, bill, use', async () => {
   const vendor = lk.vendors.find((v: any) => v.item_ids.includes(milk.id));
   const receive = (qty: number) => call(`/indents/${ind.data.id}/receive`, { token: barista, body: { vendor_id: vendor.id, lines: [{ indent_line_id: detail.lines[0].id, qty, rate: 60 }] } });
   assert.equal((await receive(9)).status, 400, 'more than was approved');
-  assert.equal((await receive(2.25)).status, 201);
+  assert.match((await receive(1.5)).data.error, /whole litres/, 'no ml');
+  assert.equal((await receive(2)).status, 201);
   assert.equal((await call(`/indents/${ind.data.id}`)).data.status, 'FULFILLED');
   const bills = (await call('/finance/vendor-bills')).data;
-  assert.equal(bills[0].amount, 126, 'the agreed rate of 56 applies, not the 60 that was sent');
+  assert.equal(bills[0].amount, 112, 'the agreed rate of 56 applies, not the 60 that was sent');
   const receipt = `/site-receipts/${detail.site_receipts[0]?.id ?? (await call(`/indents/${ind.data.id}`)).data.site_receipts[0].id}`;
   assert.equal((await call(receipt)).data.lines[0].rate, 56);
   assert.equal((await call(receipt, { token: barista })).data.lines[0].rate, undefined, 'site staff do not see the rate');
-  assert.equal((await db.query('SELECT SUM(qty) q FROM stock_ledger WHERE site_id=$1 AND item_id=$2', [site.id, milk.id])).rows[0].q, 2.25);
+  assert.equal((await db.query('SELECT SUM(qty) q FROM stock_ledger WHERE site_id=$1 AND item_id=$2', [site.id, milk.id])).rows[0].q, 2);
 });
 
 test('vendors are mapped to sites, and milk is only for today and the next 7 days', async () => {
@@ -244,6 +247,108 @@ test('the dashboard adds up indents and GRNs', async () => {
   }
   const line = (await call('/reports/milk_indents?detail=true')).data.rows.find((x: any) => x.indent_no === ind.indent_no);
   assert.deepEqual([line.site, line.vendor, line.grn_no.startsWith('SGRN'), Number(line.litres_delivered), Number(line.purchase_value)], [site.name, vendor.name, true, 3, 168]);
+});
+
+test('an admin can correct a submitted indent; others cannot', async () => {
+  const lk = (await call('/lookups')).data;
+  const site = lk.sites[0];
+  const milk = lk.items.find((i: any) => i.is_milk);
+  const milk2 = (await call('/items', { body: { code: 'MILK-C', name: 'Milk Cream', category: 'SUPPLY', category_id: milk.category_id, uom: 'LTR', is_milk: true } })).data;
+  const ops = await makeUser('OPS_HEAD', { region_id: site.region_id });
+  const ind = (await call('/milk/indents', { body: { site_id: site.id, required_date: day(1), lines: [{ item_id: milk.id, qty: 10 }] } })).data;
+  await call('/milk/approve', { body: { ids: [ind.id] } });
+  let d = (await call(`/indents/${ind.id}`)).data;
+  const edit = (lines: any[], more = {}, token = admin) => call(`/indents/${ind.id}/admin`, { token, method: 'PUT', body: { required_date: day(2), notes: 'Event at site', lines, ...more } });
+
+  assert.equal((await edit([{ id: d.lines[0].id, qty_requested: 12 }], {}, ops)).status, 403, 'only an admin');
+  assert.match((await edit([{ id: d.lines[0].id, qty_requested: 12.5 }])).data.error, /whole litres/);
+  const ok = await edit([{ id: d.lines[0].id, qty_requested: 12, qty_approved: 11 }, { item_id: milk2.id, qty_requested: 3 }]);
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  d = (await call(`/indents/${ind.id}`)).data;
+  const line = d.lines.find((l: any) => l.item_id === milk.id);
+  assert.deepEqual([d.required_date, d.notes, line.qty_requested, line.qty_approved, d.lines.length, d.status], [day(2), 'Event at site', 12, 11, 2, 'APPROVED']);
+  const hist = d.approvals.find((a: any) => a.action === 'EDIT');
+  assert.match(hist.comment, /Needed on .* to .*requested 10 L to 12 L/);
+
+  // once received, a product cannot be taken off, and the status follows the received litres
+  const vendor = lk.vendors.find((v: any) => v.item_ids.includes(milk.id));
+  assert.equal((await call(`/indents/${ind.id}/receive`, { body: { vendor_id: vendor.id, lines: [{ indent_line_id: line.id, qty: 11 }] } })).status, 201);
+  assert.match((await edit(d.lines.filter((l: any) => l.item_id !== milk.id).map((l: any) => ({ id: l.id, qty_requested: 3 })))).data.error, /has been received/);
+  assert.equal((await call(`/indents/${ind.id}`)).data.status, 'PARTIAL', 'Milk Cream is still to come');
+  assert.equal((await edit([{ id: line.id, qty_requested: 12, qty_approved: 11 }])).status, 200, 'a product not received can be taken off');
+  assert.equal((await call(`/indents/${ind.id}`)).data.status, 'FULFILLED');
+  assert.equal((await call(`/indents/${ind.id}/admin`, { method: 'PUT', body: { required_date: day(2), lines: [{ item_id: lk.items.find((i: any) => !i.is_milk).id, qty_requested: 1 }, { id: line.id, qty_requested: 12 }] } })).status, 400, 'milk only');
+});
+
+test('an admin can correct a site GRN, and stock, the bill and the indent follow', async () => {
+  const lk = (await call('/lookups')).data;
+  const site = lk.sites[0];
+  const milk = lk.items.find((i: any) => i.is_milk);
+  const vendor = lk.vendors.find((v: any) => v.item_ids.includes(milk.id) && v.vendor_type === 'REGULAR');
+  const ind = (await call('/milk/indents', { body: { site_id: site.id, required_date: day(0), lines: [{ item_id: milk.id, qty: 20 }] } })).data;
+  await call('/milk/approve', { body: { ids: [ind.id] } });
+  const d = (await call(`/indents/${ind.id}`)).data;
+  const grn = (await call(`/indents/${ind.id}/receive`, { body: { vendor_id: vendor.id, lines: [{ indent_line_id: d.lines[0].id, qty: 15 }] } })).data;
+  const sr = (await call(`/site-receipts/${grn.id}`)).data;
+  const ledger = async () => (await db.query(`SELECT SUM(qty)::float q, MAX(rate)::float r, MAX(txn_date)::text d FROM stock_ledger WHERE ref_type='SITE_GRN' AND ref_id=$1`, [grn.id])).rows[0];
+  const bill = async () => (await db.query(`SELECT amount::float a, tax_amount::float t, bill_date::text d, (SELECT SUM(qty)::float FROM vendor_bill_lines WHERE bill_id=b.id) q FROM vendor_bills b WHERE site_receipt_id=$1`, [grn.id])).rows[0];
+  const before = await bill();
+  const edit = (body: any, token = admin) => call(`/site-receipts/${grn.id}`, { token, method: 'PUT', body });
+  const sup = await makeUser('SUPERVISOR', { site_ids: [site.id] });
+
+  assert.equal((await edit({ lines: [{ id: sr.lines[0].id, qty: 20 }] }, sup)).status, 403, 'only an admin');
+  assert.match((await edit({ lines: [{ id: sr.lines[0].id, qty: 20.5 }] })).data.error, /whole litres/);
+  assert.match((await edit({ lines: [{ id: sr.lines[0].id, qty: 40 }] })).data.error, /more than the indent allows/);
+  assert.match((await edit({ lines: [{ id: sr.lines[0].id, qty: 0 }] })).data.error, /at least one/);
+  const ok = await edit({ receipt_date: day(-1), bill_no: 'INV-77', notes: 'Recounted', lines: [{ id: sr.lines[0].id, qty: 20, rate: 58 }] });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.deepEqual(await ledger(), { q: 20, r: 58, d: day(-1) });
+  const after = await bill();
+  assert.deepEqual([after.a, after.q, after.d], [1160, 20, day(-1)]);
+  assert.equal(Math.round((after.t / after.a) * 1000), Math.round((before.t / before.a) * 1000), 'GST at the same rate');
+  const x = (await call(`/indents/${ind.id}`)).data;
+  assert.deepEqual([x.lines[0].qty_fulfilled, x.status], [20, 'FULFILLED']);
+  const again = (await call(`/site-receipts/${grn.id}`)).data;
+  assert.deepEqual([again.bill_no, again.notes, again.receipt_date], ['INV-77', 'Recounted', day(-1)]);
+  assert.ok((await db.query(`SELECT 1 FROM audit_log WHERE entity='site_receipt_lines' AND action='UPDATE' AND user_id IS NOT NULL`)).rowCount, 'the change is in the audit log');
+
+  // the report shows the rate on the GRN, and the lowest to highest when rows differ
+  const rows = (await call(`/reports/milk_indents?detail=true&from=${day(-1)}&to=${day(1)}`)).data.rows.filter((r: any) => r.indent_no === ind.indent_no);
+  assert.equal(rows[0].purchase_rate, '58.00');
+  assert.equal((await call('/reports/milk_indents')).data.measures.includes('avg_purchase_rate'), false);
+});
+
+test('milk saved with ml is cut back to whole litres by the migration, with stock and bills', async () => {
+  const lk = (await call('/lookups')).data;
+  const site = lk.sites[0];
+  const milk = lk.items.find((i: any) => i.is_milk);
+  const vendor = lk.vendors.find((v: any) => v.item_ids.includes(milk.id) && v.vendor_type === 'REGULAR');
+  const ind = (await call('/milk/indents', { body: { site_id: site.id, required_date: day(0), lines: [{ item_id: milk.id, qty: 55 }] } })).data;
+  await call('/milk/approve', { body: { ids: [ind.id] } });
+  const d = (await call(`/indents/${ind.id}`)).data;
+  const grn = (await call(`/indents/${ind.id}/receive`, { body: { vendor_id: vendor.id, lines: [{ indent_line_id: d.lines[0].id, qty: 55 }] } })).data;
+  // as typed before: 55 in litres and 55 in ml
+  await db.query(`UPDATE site_receipt_lines SET qty=55.055 WHERE receipt_id=$1`, [grn.id]);
+  await db.query(`UPDATE stock_ledger SET qty=55.055 WHERE ref_type='SITE_GRN' AND ref_id=$1`, [grn.id]);
+  await db.query(`UPDATE vendor_bill_lines l SET qty=55.055, amount=55.055*l.rate FROM vendor_bills b WHERE b.id=l.bill_id AND b.site_receipt_id=$1`, [grn.id]);
+  await db.query(`UPDATE indent_lines SET qty_fulfilled=55.055 WHERE indent_id=$1`, [ind.id]);
+  execSync('npm run db:migrate', { stdio: 'pipe' });
+  const got = (await db.query(`SELECT (SELECT qty::float FROM site_receipt_lines WHERE receipt_id=$1) r, (SELECT SUM(qty)::float FROM stock_ledger WHERE ref_type='SITE_GRN' AND ref_id=$1) s,
+     (SELECT amount::float FROM vendor_bills WHERE site_receipt_id=$1) a, (SELECT qty_fulfilled::float FROM indent_lines WHERE indent_id=$2) f`, [grn.id, ind.id])).rows[0];
+  assert.deepEqual(got, { r: 55, s: 55, a: 55 * 56, f: 55 });
+  assert.equal((await call(`/indents/${ind.id}`)).data.status, 'FULFILLED');
+  assert.equal((await db.query(`SELECT 1 FROM units WHERE code='ML'`)).rowCount, 0, 'no millilitre unit');
+});
+
+test('the dashboard goes by the day the milk is needed', async () => {
+  const lk = (await call('/lookups')).data;
+  const site = lk.sites[1];
+  const milk = lk.items.find((i: any) => i.is_milk);
+  const dash = async (from: string, to: string) => (await call(`/dashboard?site_id=${site.id}&item_id=${milk.id}&from=${from}&to=${to}`)).data;
+  const n = async (from: string, to: string) => (await dash(from, to)).indent.n;
+  const [today0, tomorrow0] = [await n(day(0), day(0)), await n(day(3), day(3))];
+  assert.equal((await call('/milk/indents', { body: { site_id: site.id, required_date: day(3), lines: [{ item_id: milk.id, qty: 5 }] } })).status, 201);
+  assert.deepEqual([await n(day(0), day(0)), await n(day(3), day(3))], [today0, tomorrow0 + 1]);
 });
 
 test('adding a user also adds the linked employee, and that is the only way to add one', async () => {

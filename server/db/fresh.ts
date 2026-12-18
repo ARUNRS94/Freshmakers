@@ -48,7 +48,7 @@ async function main() {
 
     // masters that other records point at
     await c.query(`INSERT INTO goods_types(code, name) VALUES ('SUPPLY', 'Supply goods'), ('MRP', 'MRP goods'), ('STORE', 'Store purchase')`);
-    await c.query(`INSERT INTO units(code, name) VALUES ('KG', 'Kilogram'), ('GM', 'Gram'), ('LTR', 'Litre'), ('ML', 'Millilitre'),
+    await c.query(`INSERT INTO units(code, name) VALUES ('KG', 'Kilogram'), ('GM', 'Gram'), ('LTR', 'Litre'),
       ('PCS', 'Pieces'), ('BOX', 'Box'), ('PACK', 'Pack'), ('BUNCH', 'Bunch')`);
     await c.query(`INSERT INTO payment_terms(name, days) VALUES ('Immediate', 0), ('Net 15', 15), ('Net 30', 30), ('Net 45', 45)`);
     const dairyCat = await id(c, `INSERT INTO item_categories(name, route) VALUES ('Dairy', 'DIRECT')`, []);

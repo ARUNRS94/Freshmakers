@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS units (
   name TEXT NOT NULL,
   active BOOLEAN NOT NULL DEFAULT TRUE
 );
-INSERT INTO units(code, name) VALUES ('KG', 'Kilogram'), ('GM', 'Gram'), ('LTR', 'Litre'), ('ML', 'Millilitre'),
+INSERT INTO units(code, name) VALUES ('KG', 'Kilogram'), ('GM', 'Gram'), ('LTR', 'Litre'),
   ('PCS', 'Pieces'), ('BOX', 'Box'), ('PACK', 'Pack'), ('BUNCH', 'Bunch')
 ON CONFLICT DO NOTHING;
 INSERT INTO units(code, name) SELECT DISTINCT uom, uom FROM items WHERE uom NOT IN (SELECT code FROM units) ON CONFLICT DO NOTHING;

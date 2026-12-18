@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, qs } from '../lib/api';
 import { useApi, useLookups, useSite, useUnsavedWarning } from '../lib/hooks';
-import { addDays, dayLabel, fmtDate, litres, MILK_DAYS_AHEAD, milkDays, serves, supplies, today } from '../lib/format';
+import { addDays, dayLabel, fmtDate, litres, MILK_DAYS_AHEAD, milkDays, serves, supplies, today, wholeLitres } from '../lib/format';
 import { Card, ErrorBox, Icon, PageHeader, Spinner, useToast } from '../components/ui';
 import { Field, Input, Modal } from '../components/Form';
 import { useAuth } from '../lib/auth';
 import { SiteSelect } from '../components/QuickEntry';
-import { LitreText } from '../components/LitreText';
+import { LitreInput } from '../components/LitreInput';
 
 /** Daily milk order for one site: add each milk from the list, then its quantity.
  *  With `local` it is bought from a nearby shop today: no approval, and its GRN is next. */
@@ -71,6 +71,8 @@ export default function MilkForm({ local }: { local?: boolean }) {
     if (!picked.length) return fail('Select at least one milk product');
     const empty = picked.find((r) => !(Number(r.q) > 0));
     if (empty) return fail(`Enter a quantity for ${empty.p.name}, or remove it`);
+    const part = picked.find((r) => !wholeLitres(r.q));
+    if (part) return fail(`${part.p.name}: enter whole litres only`);
     return true;
   };
   const save = async (submit: boolean) => {
@@ -140,8 +142,8 @@ export default function MilkForm({ local }: { local?: boolean }) {
                       <div key={p.id} className={`sheet-row milk-row ${Number(q) > 0 ? 'picked' : ''}`}>
                         <div className="sheet-item"><strong>{p.name}</strong>
                           {s && <div className="sheet-info">In stock {litres(s.stock)} · uses {litres(s.avg_daily_use)} a day</div>}</div>
-                        {!(Number(q) > 0) && s?.suggested_qty > 0 && <button type="button" className="chip chip-add" onClick={() => set(String(s.suggested_qty))}>Suggested {litres(s.suggested_qty)}</button>}
-                        <LitreText label={p.name} value={q} onChange={set} />
+                        {!(Number(q) > 0) && s?.suggested_qty > 0 && <button type="button" className="chip chip-add" onClick={() => set(String(Math.ceil(s.suggested_qty)))}>Suggested {litres(Math.ceil(s.suggested_qty))}</button>}
+                        <LitreInput label={p.name} value={q} onChange={set} />
                         <button type="button" className="icon-btn danger" aria-label={`Remove ${p.name}`} onClick={() => setRows((r) => r.filter((x) => x.id !== p.id))}><Icon name="x" size={16} /></button>
                       </div>
                     );

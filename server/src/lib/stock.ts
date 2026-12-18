@@ -74,6 +74,14 @@ export async function vendorRate(db: Db, vendorId: number, itemId: number, onDat
   return r;
 }
 
+/** Milk is counted in whole litres, without ml; other items may have decimals */
+export async function assertWholeLitres(db: Db, ls: { item_id: number | string; qty: unknown }[]) {
+  const parts = ls.filter((l) => Number(l.qty) !== Math.trunc(Number(l.qty)));
+  if (!parts.length) return;
+  const milk = await q<{ name: string }>('SELECT name FROM items WHERE id = ANY($1) AND is_milk ORDER BY name', [parts.map((l) => Number(l.item_id))], db);
+  if (milk.length) throw bad(`${milk.map((x) => x.name).join(', ')}: enter whole litres only, without ml`);
+}
+
 /** Refuses items a vendor is not mapped to. A vendor with no products listed is not restricted. */
 export async function assertVendorSupplies(db: Db, vendorId: number, itemIds: number[]) {
   const wrong = await q<{ name: string; vendor: string }>(

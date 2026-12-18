@@ -1,9 +1,10 @@
+import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api, qs } from '../lib/api';
 import { useApi, useLookups, useQueryState } from '../lib/hooks';
 import { reportPdf, type ReportColumn } from '../lib/documents';
 import { addDays, downloadCsv, litres, money, moneyShort, num, today } from '../lib/format';
-import { Card, ErrorBox, PageHeader, useToast } from '../components/ui';
+import { Card, ErrorBox, Icon, PageHeader, useToast } from '../components/ui';
 import { SliceBar, defaultRange, type Slicer } from '../components/Filters';
 import { DataTable, type Column } from '../components/DataTable';
 
@@ -14,6 +15,11 @@ const label = (k: string) => k.replace(/_/g, ' ').replace(/pct$/, '%').replace(/
 const dimKey = (g: string) => (g === 'd' ? 'date' : g);
 
 const LITRES = /^litres/;
+/** A rate as found on the GRNs: one rate, or "55.00 – 56.00" when they differ */
+const RATE = 'purchase_rate';
+const rateText = (v: unknown) => String(v).split(' – ').map((x) => money(x, true)).join(' – ');
+const NO_SUM = /pct|avg|min|max|rate/;
+const CHART_KEY = 'fm.reportChart';
 
 /** The only reports offered for now; the others are still there, so add a key (or empty the list for all) to bring them back */
 const SHOWN = ['milk_indents'];
@@ -34,6 +40,9 @@ export default function Reports({ milk }: { milk?: boolean }) {
   const toast = useToast();
   const lk = useLookups();
   const [query, set] = useQueryState({ key: milk ? 'milk_indents' : 'indents' });
+  // the chart can be folded away to get to the table sooner; the choice is kept on this device
+  const [chartOpen, setChartOpen] = useState(() => localStorage.getItem(CHART_KEY) !== 'closed');
+  const toggleChart = () => setChartOpen((o) => { localStorage.setItem(CHART_KEY, o ? 'closed' : 'open'); return !o; });
   const { data: list, loading: listing, error: listError } = useApi<any[]>('/reports');
   const all = list?.filter((d) => !SHOWN.length || SHOWN.includes(d.key));
   const defs = milk ? all?.filter((d) => d.group === 'milk') : all;
@@ -47,16 +56,17 @@ export default function Reports({ milk }: { milk?: boolean }) {
 
   const dims: string[] = data?.group_by ?? [];
   const measures: string[] = data?.measures ?? [];
+  const chartable = measures.filter((m) => m !== RATE);
   const firstMoney = (def?.group === 'milk' && measures.find((m) => m.startsWith('litres_'))) || (measures.find((m) => MONEY.test(m) && !m.endsWith('pct') && m !== 'avg_rate' && m !== 'min_rate' && m !== 'max_rate') ?? measures[0]);
-  const [chartMeasure] = [f.measure && measures.includes(f.measure) ? f.measure : firstMoney];
+  const [chartMeasure] = [f.measure && chartable.includes(f.measure) ? f.measure : firstMoney];
 
   const cols: Column[] = [
     ...dims.map((g, i) => ({ key: dimKey(g), label: DIM_LABEL[g] ?? g, primary: i === 0 })),
     ...(dims.includes('item') ? [{ key: 'uom', label: 'UOM' }] : []),
     ...measures.map((m) => ({
       key: m, label: label(m), align: 'right' as const,
-      sum: !/pct|avg|min|max/.test(m),
-      render: (r: any) => (r[m] === null || r[m] === undefined ? '—' : LITRES.test(m) ? litres(r[m]) : MONEY.test(m) ? money(r[m], m.includes('rate')) : /pct/.test(m) ? `${num(r[m])}%` : num(r[m])),
+      sum: !NO_SUM.test(m),
+      render: (r: any) => (r[m] === null || r[m] === undefined ? '—' : m === RATE ? rateText(r[m]) : LITRES.test(m) ? litres(r[m]) : MONEY.test(m) ? money(r[m], m.includes('rate')) : /pct/.test(m) ? `${num(r[m])}%` : num(r[m])),
     })),
   ];
 
@@ -73,12 +83,12 @@ export default function Reports({ milk }: { milk?: boolean }) {
   };
   const pdf = () => {
     const pick = (name: string, list: { id: number; name: string }[] | undefined, id?: string): [string, string][] => (id ? [[name, list?.find((x) => String(x.id) === id)?.name ?? id]] : []);
-    const kind = (m: string): ReportColumn['kind'] => (LITRES.test(m) ? 'litres' : MONEY.test(m) ? 'money' : /pct/.test(m) ? 'pct' : 'number');
+    const kind = (m: string): ReportColumn['kind'] => (m === RATE ? 'rate' : LITRES.test(m) ? 'litres' : MONEY.test(m) ? 'money' : /pct/.test(m) ? 'pct' : 'number');
     const dated = def?.dated !== false;
     reportPdf({ title: data.label, key: f.key, ...(dated ? { from: f.from, to: f.to } : {}), rows: data.rows,
       filters: [...pick('Region', lk?.regions, f.region_id), ...pick('Customer', lk?.clients, f.client_id), ...pick('Site', lk?.sites, f.site_id), ...pick('Vendor', lk?.vendors, f.vendor_id), ...pick('Item', lk?.items, f.item_id)],
       columns: [...dims.map((g): ReportColumn => ({ key: dimKey(g), label: DIM_LABEL[g] ?? g, kind: g === 'd' ? 'date' : 'text' })),
-        ...measures.map((m): ReportColumn => ({ key: m, label: label(m), kind: kind(m), sum: !/pct|avg|min|max/.test(m) }))],
+        ...measures.map((m): ReportColumn => ({ key: m, label: label(m), kind: kind(m), sum: !NO_SUM.test(m) }))],
     }).catch(() => toast('The PDF could not be created', 'err'));
   };
   const has = (d: string) => !isMilk || def.dims.includes(d);
@@ -121,10 +131,16 @@ export default function Reports({ milk }: { milk?: boolean }) {
       <ErrorBox>{error || listError}</ErrorBox>
       {chartRows.length > 1 && chartMeasure && (
         <Card title={`${label(chartMeasure)} by ${dims.map((g) => DIM_LABEL[g]).join(' · ')}${(data?.rows.length ?? 0) > 25 ? ' (top 25 rows)' : ''}`}
-          actions={<select className="input" style={{ width: 'auto' }} value={chartMeasure} onChange={(e) => set({ measure: e.target.value })} aria-label="Chart measure">
-            {measures.map((m) => <option key={m} value={m}>{label(m)}</option>)}
-          </select>}>
-          <div className="chart-box" style={{ height: timeSeries ? 280 : Math.max(220, chartRows.length * 28) }}>
+          className={chartOpen ? '' : 'card-folded'}
+          actions={<>
+            {chartOpen && <select className="input" style={{ width: 'auto' }} value={chartMeasure} onChange={(e) => set({ measure: e.target.value })} aria-label="Chart measure">
+              {chartable.map((m) => <option key={m} value={m}>{label(m)}</option>)}
+            </select>}
+            <button type="button" className="btn btn-ghost btn-sm fold-btn" aria-expanded={chartOpen} onClick={toggleChart}>
+              <Icon name="chevron" size={15} /> {chartOpen ? 'Collapse' : 'Expand'}
+            </button>
+          </>}>
+          {chartOpen && <div className="chart-box" style={{ height: timeSeries ? 280 : Math.max(220, chartRows.length * 28) }}>
             <ResponsiveContainer>
               {timeSeries ? (
                 <BarChart data={chartRows} margin={{ left: 0, right: 8 }}>
@@ -144,7 +160,7 @@ export default function Reports({ milk }: { milk?: boolean }) {
                 </BarChart>
               )}
             </ResponsiveContainer>
-          </div>
+          </div>}
         </Card>
       )}
       <Card pad={false} title={data?.label}>
