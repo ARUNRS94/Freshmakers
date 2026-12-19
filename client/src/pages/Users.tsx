@@ -17,6 +17,8 @@ interface RolesData { roles: Role[]; modules: Module[] }
 
 const SCOPES = [{ value: 'SITES', label: 'Assigned sites only' }, { value: 'REGION', label: 'One region' }, { value: 'ALL', label: 'All sites' }];
 const SCOPE_LABEL: Record<string, string> = { SITES: 'Assigned sites', REGION: 'Region', ALL: 'All sites', VENDOR: 'Own vendor account' };
+/** Roles at the top, or outside the staff, who report to nobody (the server has the same list) */
+const NO_MANAGER = ['ADMIN', 'VENDOR', 'OPS_HEAD', 'CBO'];
 const STAGES = [{ code: 'MANAGER', label: 'Site Manager' }, { code: 'SUPERVISOR', label: 'Supervisor' }, { code: 'OPS_HEAD', label: 'Ops Head' }, { code: 'CBO', label: 'CBO' }];
 
 export default function Users() {
@@ -75,11 +77,12 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
   const scopeOf = (code: string) => roles.find((r) => r.code === code)?.scope;
 
   const save = async () => {
-    setBusy(true);
     setErr('');
+    if (needsManager && !edit.reports_to) return setErr('Choose who they report to. Their milk indents go to that person for approval.');
+    setBusy(true);
     try {
       let note = 'User saved';
-      const body = { ...edit, site_ids: scopeOf(edit.role) === 'SITES' ? edit.site_ids : [] };
+      const body = { ...edit, site_ids: scopeOf(edit.role) === 'SITES' ? edit.site_ids : [], reports_to: hasEmployee ? edit.reports_to || null : undefined };
       if (edit.id) await api(`/users/${edit.id}`, { method: 'PUT', body });
       else {
         const r = await api<{ id: number; password?: string; login: string; employee_code: string | null }>('/users', { body });
@@ -125,11 +128,15 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
   const taken = new Set((data ?? []).map((u) => u.employee_id).filter((x) => x && x !== linkedNow));
   const freeEmployees = (lk?.employees ?? []).filter((x) => !taken.has(x.id));
   const assignable = roles.filter((r) => r.code !== 'ADMIN' || isRole());
+  // who they report to sits on their employee record, so it is asked for whenever there is one
+  const hasEmployee = !!edit && editing !== 'VENDOR' && (isNew || !!edit.employee_id);
+  const needsManager = hasEmployee && !NO_MANAGER.includes(edit?.role);
+  const managers = (lk?.employees ?? []).filter((x) => x.id !== Number(edit?.employee_id));
 
   return (
     <>
       <Card pad={false} title="Users" actions={canEdit && <button className="btn btn-sm" onClick={add}><Icon name="plus" size={15} /> Add user</button>}>
-        <DataTable loading={loading} rows={data} exportName="users" onRowClick={canEdit ? (u) => { setErr(''); setEdit({ ...u, username: u.username ?? '', email: u.email ?? '', password: '', employee_id: u.employee_id ?? '', employee: {} }); } : undefined} columns={[
+        <DataTable loading={loading} rows={data} exportName="users" onRowClick={canEdit ? (u) => { setErr(''); setEdit({ ...u, username: u.username ?? '', email: u.email ?? '', password: '', employee_id: u.employee_id ?? '', reports_to: u.reports_to ?? '', employee: {} }); } : undefined} columns={[
           { key: 'name', label: 'Name', primary: true },
           { key: 'login', label: 'Sign-in', value: (u) => u.username ?? u.email, render: (u) => <span>{u.username ?? u.email}{u.must_change_password && <span className="muted small"> · first sign-in pending</span>}</span> },
           { key: 'role_name', label: 'Role', render: (u) => <Badge tone="teal">{u.role_name}</Badge> },
@@ -168,10 +175,16 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
               <Field label={edit.id ? 'New password' : 'Password'} hint={edit.id ? 'Leave blank to keep current. Prefer Reset password.' : 'Leave blank to get a one-time password'}>
                 <Input type="password" autoComplete="new-password" value={edit.password} onChange={(e) => setEdit({ ...edit, password: e.target.value })} />
               </Field>
-              {editing !== 'VENDOR' && (
+              {editing !== 'VENDOR' && !edit.id && (
                 <Field label="Employee record" hint={isNew ? 'Added to the Employee master when you save' : 'Lets this person use My attendance'}>
                   <Select value={edit.employee_id} placeholder={edit.id ? 'None' : undefined} onChange={(e) => setEdit({ ...edit, employee_id: e.target.value })}
                     options={[...(edit.id && linkedNow ? [] : [{ value: 'new', label: 'Create a new employee' }]), ...freeEmployees.map((x) => ({ value: x.id, label: `${x.name} (${x.code})` }))]} />
+                </Field>
+              )}
+              {hasEmployee && (
+                <Field label="Reports to" required={needsManager} hint={needsManager ? 'Their milk indents go to this person for approval' : 'Not needed for this role'}>
+                  <Select value={edit.reports_to ?? ''} placeholder="Select…" onChange={(e) => setEdit({ ...edit, reports_to: e.target.value })}
+                    options={managers.map((x) => ({ value: x.id, label: `${x.name} (${x.code}) · ${x.designation}` }))} />
                 </Field>
               )}
               {editing === 'REGION' && (
@@ -196,7 +209,6 @@ function UserList({ roles, onChanged }: { roles: Role[]; onChanged: () => void }
                   <Field label="Joining date"><Input type="date" value={emp.joining_date ?? ''} onChange={(e) => setEmp('joining_date', e.target.value)} /></Field>
                   <Field label="Monthly salary (₹)"><Input type="number" min="0" step="any" value={emp.monthly_salary ?? ''} onChange={(e) => setEmp('monthly_salary', e.target.value)} /></Field>
                   <Field label="Room rent allowance (₹/month)"><Input type="number" min="0" step="any" value={emp.room_rent ?? ''} onChange={(e) => setEmp('room_rent', e.target.value)} /></Field>
-                  <Field label="Reports to" hint="Their supervisor, who enters their attendance"><Select value={emp.reports_to ?? ''} placeholder="—" onChange={(e) => setEmp('reports_to', e.target.value)} options={(lk?.employees ?? []).map((x) => ({ value: x.id, label: `${x.name} (${x.code}) · ${x.designation}` }))} /></Field>
                 </div>
               </div>
             )}

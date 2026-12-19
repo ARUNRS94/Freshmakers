@@ -53,6 +53,8 @@ export default function SiteGrnForm() {
   }, [d, lk]);
 
   const entered = shown.filter((l) => Number(vals[l.id]?.q) > 0).length;
+  // less than ordered (after this GRN) has to be explained in the remarks
+  const short = shown.filter((l: any) => Number(l.qty_fulfilled) + Number(vals[l.id]?.q || 0) < Number(l.qty_approved ?? l.qty_requested) - 1e-9);
   useUnsavedWarning(entered > 0 && !busy);
   if (!d) return error ? <ErrorBox>{error}</ErrorBox> : <Spinner />;
 
@@ -61,6 +63,7 @@ export default function SiteGrnForm() {
     if (!time) return setErr('Enter the time the goods arrived');
     if (!vendor) return setErr('Choose the vendor who delivered');
     if (!entered) return setErr('Enter the quantity received for at least one item');
+    if (short.length && !notes.trim()) return setErr(`Less than ordered of ${short.map((l: any) => l.item_name).join(', ')}. Say why in Remarks / notes.`);
     const unpriced = local && shown.find((l) => Number(vals[l.id]?.q) > 0 && !(Number(vals[l.id]?.r) > 0));
     if (unpriced) return setErr(`Enter the rate paid for ${unpriced.item_name}`);
     setBusy(true);
@@ -94,7 +97,7 @@ export default function SiteGrnForm() {
             <Field label="GRN time" required hint="When the goods arrived"><Input type="time" value={time} onChange={(e) => setTime(e.target.value)} /></Field>
             <Field label="Vendor bill / delivery note no."><Input value={billNo} onChange={(e) => setBillNo(e.target.value)} /></Field>
           </div>
-          <Field label="Remarks / notes" hint="Optional: short supply, damage, who delivered…"><textarea className="input" rows={2} maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+          <Field label="Remarks / notes" required={short.length > 0} hint={short.length ? `Required: less than ordered of ${short.map((l: any) => l.item_name).join(', ')}. Say why (vendor short, damaged, not needed…)` : 'Optional: damage, who delivered…'}><textarea className="input" rows={2} maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
           {local && <div className="entry-head"><span className="muted small">Paid by</span><Seg label="Payment" value={mode} onChange={setMode} options={PAY_MODES} /></div>}
           <PhotoInput value={photos} onChange={setPhotos} />
           {askRate && !local && <div className="alert-box info small">{chosen?.name} has no agreed rate for {shown.filter(needsRate).map((l) => l.item_name).join(', ')}, so enter the rate on the bill. Adding it in Vendor rates fills it in next time.</div>}

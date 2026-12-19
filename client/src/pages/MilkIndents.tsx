@@ -19,21 +19,24 @@ const vendorOf = (r: any): string => r.vendor_name ?? (r.site_vendors ?? []).map
 export default function MilkIndents() {
   const nav = useNavigate();
   const toast = useToast();
-  const { allowed, isRole } = useAuth();
-  const approver = isRole('OPS_HEAD');
+  const { allowed, isRole, user } = useAuth();
+  /** A milk indent waits for the person its raiser reports to, else any Ops Head; an admin can always decide */
+  const canDecide = (r: any) => user?.role === 'ADMIN' || (r.approver_id ? r.approver_id === user?.id : user?.role === r.current_stage);
   const tomorrow = addDays(today(), 1);
-  const [f, set] = useQueryState({ status: approver ? 'PENDING' : 'ALL', day: tomorrow });
+  const [f, set] = useQueryState({ status: isRole('OPS_HEAD') ? 'PENDING' : 'ALL', day: tomorrow });
   const pending = f.status === 'PENDING'; // everything waiting, whatever its date
   // the dashboard links here for a period; choosing a day goes back to one day
   const span = f.from && f.to ? { from: f.from, to: f.to } : null;
   const days = span ? `${fmtDate(span.from)} to ${fmtDate(span.to)}` : fmtDate(f.day);
   const setDay = (day: string) => set({ day, from: undefined, to: undefined });
   const { data, loading, error, reload } = useApi<any[]>(`/milk/indents${qs({ region_id: f.region_id, client_id: f.client_id, site_id: f.site_id, vendor_id: f.vendor_id,
-    status: f.status === 'ALL' ? undefined : f.status, ...(pending ? {} : span ?? { from: f.day, to: f.day }) })}`);
+    status: f.status === 'ALL' ? undefined : f.status, mine: pending && f.mine === 'true' ? 'true' : undefined, ...(pending ? {} : span ?? { from: f.day, to: f.day }) })}`);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const rows = data ?? [];
-  const chosen = pending ? rows.filter((r) => picked.has(r.id)) : [];
+  const mine = pending ? rows.filter(canDecide) : [];
+  const approver = mine.length > 0;
+  const chosen = mine.filter((r) => picked.has(r.id));
   const ready = rows.filter((r) => APPROVED.includes(r.status));
   const counted = pending ? rows : rows.filter((r) => !['REJECTED', 'CANCELLED', 'DRAFT'].includes(r.status));
 
@@ -66,13 +69,14 @@ export default function MilkIndents() {
 
   return (
     <>
-      <PageHeader title="Milk indents" subtitle="Daily milk orders from sites, approved by the Ops Head, then delivered by the vendor straight to the site"
+      <PageHeader title="Milk indents" subtitle="Daily milk orders from sites, approved by the person the raiser reports to, then delivered by the vendor straight to the site"
         actions={<>
           {allowed('buy_locally', 'edit') && <button className="btn btn-ghost" onClick={() => nav('/milk/local')}><Icon name="store" size={16} /> Buy locally</button>}
           {allowed('milk_indents', 'edit') && <button className="btn" onClick={() => nav('/milk/new')}><Icon name="plus" size={16} /> New milk indent</button>}
         </>} />
       <Tabs value={f.status} onChange={(status) => { setPicked(new Set()); set({ status }); }}
         tabs={[{ value: 'PENDING', label: 'Pending approval' }, { value: 'APPROVED', label: 'Approved' }, { value: 'ALL', label: 'All' }]} />
+      {pending && f.mine === 'true' && <div className="alert-box info small row gap">Showing only the milk indents sent to you. <button type="button" className="btn btn-ghost btn-sm" onClick={() => set({ mine: undefined })}>Show all waiting</button></div>}
       <SliceBar values={f} set={set} show={['region', 'client', 'site', 'vendor']} milkOnly extra={<>
         {!pending && <label className="row gap small">Past day <Input type="date" style={{ width: 160 }} max={addDays(today(), -1)} value={!span && f.day < today() ? f.day : ''} onChange={(e) => setDay(e.target.value || tomorrow)} /></label>}
         <button type="button" className="btn btn-ghost btn-sm" disabled={loading || !lk || !counted.length} onClick={shownPdf}><Icon name="download" size={15} /> Download PDF</button>
@@ -111,12 +115,13 @@ export default function MilkIndents() {
       )}
       <Card pad={false}>
         <DataTable loading={loading} rows={data} exportName="milk-indents" onRowClick={(r) => nav(`/milk/${r.id}`)} empty={pending ? 'No milk indents are waiting for approval' : `No milk indents for ${days}`}
-          toolbar={approver && pending && rows.length > 0 && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPicked(chosen.length === rows.length ? new Set() : new Set(rows.map((r) => r.id)))}>{chosen.length === rows.length ? 'Clear selection' : 'Select all'}</button>
+          toolbar={approver && (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPicked(chosen.length === mine.length ? new Set() : new Set(mine.map((r) => r.id)))}>{chosen.length === mine.length ? 'Clear selection' : 'Select all'}</button>
           )}
           columns={[
-            ...(approver && pending ? [{ key: 'pick', label: 'Approve', value: () => '', render: (r: any) => (
-              <label className="check" onClick={(e: React.MouseEvent) => e.stopPropagation()}><input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Select ${r.indent_no}`} /></label>) }] : []),
+            ...(approver ? [{ key: 'pick', label: 'Approve', value: () => '', render: (r: any) => (canDecide(r)
+              ? <label className="check" onClick={(e: React.MouseEvent) => e.stopPropagation()}><input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Select ${r.indent_no}`} /></label>
+              : <span className="muted small">Not yours</span>) }] : []),
             { key: 'indent_no', label: 'Indent', primary: true },
             { key: 'site_name', label: 'Site', render: (r) => <span>{r.site_code} - {r.site_name}<br /><span className="muted small">{r.client_name}</span></span> },
             { key: 'supervisor_name', label: 'Supervisor', render: (r) => r.supervisor_name ?? <span className="muted">—</span> },
@@ -128,10 +133,11 @@ export default function MilkIndents() {
             { key: 'created_by_name', label: 'Applied by' },
             { key: 'applied_at', label: 'Applied at', render: (r) => (r.applied_at ? fmtDateAt(r.applied_at.slice(0, 10), r.applied_at.slice(11)) : '—') },
             { key: 'status', label: 'Status', value: (r) => indentStatus(r.status), render: (r) => <Badge>{indentStatus(r.status)}</Badge> },
-            { key: 'approved_by_name', label: 'Approved by', render: (r) => r.approved_by_name ?? <span className="muted">—</span> },
+            ...(pending ? [{ key: 'approver_name', label: 'Waiting for', value: (r: any) => r.approver_name ?? 'Any Ops Head', render: (r: any) => r.approver_name ?? <span className="muted">Any Ops Head</span> }]
+              : [{ key: 'approved_by_name', label: 'Approved by', render: (r: any) => r.approved_by_name ?? <span className="muted">—</span> }]),
           ]} />
       </Card>
-      {approver && pending && rows.length > 0 && (
+      {approver && (
         <div className="action-bar">
           <span className="muted small grow">{chosen.length ? `${chosen.length} selected · ${litres(chosen.reduce((a, r) => a + Number(r.total_qty), 0))}` : 'Tick the indents to approve. Open one to change its quantities.'}</span>
           <button className="btn" disabled={busy || !chosen.length} onClick={approve}>{busy ? 'Approving…' : 'Approve'}</button>

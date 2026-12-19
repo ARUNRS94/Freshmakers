@@ -44,10 +44,25 @@ const BOUGHT_LOCALLY = `EXISTS (SELECT 1 FROM vendors lv WHERE lv.id=i.vendor_id
 export async function loadIndent(id: number, user: AuthUser, c?: PoolClient) {
   const ind = await one<any>(`SELECT i.*, ${BOUGHT_LOCALLY} bought_locally FROM indents i WHERE i.id=$1` + (c ? ' FOR UPDATE' : ''), [id], c);
   if (!ind) throw notFound('Indent');
-  if (!canAccessSite(user, ind.site_id)) throw forbidden('You are not assigned to this site');
+  // whoever an indent was sent to for approval can open it, even for a site they are not assigned to
+  if (!canAccessSite(user, ind.site_id) && ind.approver_id !== user.id) throw forbidden('You are not assigned to this site');
   if (!canSeeIndent(user, ind.kind)) throw forbidden();
   return ind;
 }
+
+/** Who can approve, reject or send back an indent waiting for approval: the person it was sent to, else its stage's role; an admin always */
+export const canDecide = (ind: { approver_id?: number | null; current_stage?: string | null }, u: AuthUser) =>
+  u.role === 'ADMIN' || (ind.approver_id ? ind.approver_id === u.id : u.role === ind.current_stage);
+
+/** The active login of the person the user reports to (Reports to on their employee record), if any */
+export async function managerOf(c: Db, userId: number) {
+  return one<{ id: number; name: string; role: string }>(
+    `SELECT mu.id, me.name, mu.role FROM users u JOIN employees e ON e.id=u.employee_id JOIN employees me ON me.id=e.reports_to
+     JOIN users mu ON mu.employee_id=me.id AND mu.active WHERE u.id=$1 AND mu.id<>u.id ORDER BY mu.id LIMIT 1`, [userId], c);
+}
+
+/** Name of whoever indent `i` waits for, when it was sent to a person */
+export const APPROVER_NAME = (i = 'i') => `(SELECT COALESCE(ae.name, au.name) FROM users au LEFT JOIN employees ae ON ae.id=au.employee_id WHERE au.id=${i}.approver_id)`;
 
 r.get('/indents', async (req, res) => {
   const w = siteFilters(req, new Where());
@@ -84,7 +99,7 @@ r.get('/indents/:id', async (req, res) => {
   const ind = await loadIndent(Number(req.params.id), req.user);
   const [head] = await q(
     `SELECT i.*, s.code site_code, s.name site_name, s.client_id, c.name client_name, u.name created_by_name,
-            v.name vendor_name, v.phone vendor_phone, v.address vendor_address, ${SITE_VENDORS} site_vendors, ${SUPERVISOR()} supervisor_name FROM indents i
+            v.name vendor_name, v.phone vendor_phone, v.address vendor_address, ${SITE_VENDORS} site_vendors, ${SUPERVISOR()} supervisor_name, ${APPROVER_NAME()} approver_name FROM indents i
      JOIN sites s ON s.id=i.site_id JOIN clients c ON c.id=s.client_id LEFT JOIN vendors v ON v.id=i.vendor_id LEFT JOIN users u ON u.id=i.created_by WHERE i.id=$1`, [ind.id]);
   const [ls, approvals, dispatches, lps, pos] = await Promise.all([
     q(`SELECT l.*, it.code item_code, it.name item_name, it.uom, it.category, it.min_order_qty, it.is_milk,
@@ -103,7 +118,7 @@ r.get('/indents/:id', async (req, res) => {
   const receipts = await q(`SELECT r.id, r.receipt_no, r.receipt_date, r.receipt_time, r.notes, v.name vendor_name, ARRAY(SELECT p.id FROM grn_photos p WHERE p.site_receipt_id=r.id ORDER BY p.id) photos FROM site_receipts r JOIN vendors v ON v.id=r.vendor_id
                              WHERE r.indent_id=$1 ORDER BY r.id`, [ind.id]);
   const open = ['APPROVED', 'PARTIAL'].includes(ind.status);
-  const canApprove = ind.status === 'PENDING' && (req.user.role === 'ADMIN' || req.user.role === ind.current_stage);
+  const canApprove = ind.status === 'PENDING' && canDecide(ind, req.user);
   // warehouse items go out on a delivery challan; direct items (milk) are received at the site
   const canFulfil = open && ind.route === 'WAREHOUSE' && hasAccess(req.user, 'dispatches', 'edit');
   const canReceive = open && ind.route === 'DIRECT' && hasAccess(req.user, 'dispatch_receive', 'edit');
@@ -125,9 +140,15 @@ async function validateIndentLines(c: PoolClient, ls: any[]) {
 
 export async function submitIndent(c: PoolClient, ind: any, user: AuthUser) {
   const ch = await chainFor(ind);
-  // milk always goes to the Ops Head, even when someone senior in another department raises it
-  const stage = ind.kind === 'MILK' ? (['OPS_HEAD', 'ADMIN'].includes(user.role) ? null : 'OPS_HEAD') : nextStage(ch, RANK[user.role] ?? 0);
-  await c.query(`UPDATE indents SET status=$2, current_stage=$3 WHERE id=$1`, [ind.id, stage ? 'PENDING' : 'APPROVED', stage]);
+  let stage: string | null;
+  let approver: number | null = null;
+  if (ind.kind === 'MILK') {
+    // milk goes to the person the raiser reports to; with nobody there who can sign in, to any Ops Head. An Ops Head or admin needs nobody.
+    const boss = ['OPS_HEAD', 'ADMIN'].includes(user.role) ? null : await managerOf(c, user.id);
+    stage = ['OPS_HEAD', 'ADMIN'].includes(user.role) ? null : boss?.role ?? 'OPS_HEAD';
+    approver = boss?.id ?? null;
+  } else stage = nextStage(ch, RANK[user.role] ?? 0);
+  await c.query(`UPDATE indents SET status=$2, current_stage=$3, approver_id=$4 WHERE id=$1`, [ind.id, stage ? 'PENDING' : 'APPROVED', stage, approver]);
   await c.query(`INSERT INTO indent_approvals(indent_id,stage,action,user_id) VALUES ($1,$2,'SUBMIT',$3)`, [ind.id, user.role, user.id]);
 }
 
@@ -153,6 +174,17 @@ export const SITE_VENDORS = `(SELECT json_agg(json_build_object('id', mv.id, 'na
 
 /** Free-text remarks on a GRN: trimmed, at most 1000 characters, none when blank */
 const remarks = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 1000) : null);
+
+/** After a site GRN: when less than ordered has now been received of anything this vendor supplies, the GRN must say why */
+async function assertShortExplained(c: PoolClient, indentId: number, vendorId: number, notes: string | null) {
+  if (notes) return;
+  const short = await q<{ name: string }>(
+    `SELECT it.name FROM indent_lines il JOIN items it ON it.id=il.item_id
+     WHERE il.indent_id=$1 AND il.qty_fulfilled < COALESCE(il.qty_approved, il.qty_requested) - 1e-9
+       AND (NOT EXISTS (SELECT 1 FROM vendor_items vi WHERE vi.vendor_id=$2) OR EXISTS (SELECT 1 FROM vendor_items vi WHERE vi.vendor_id=$2 AND vi.item_id=il.item_id))
+     ORDER BY it.name`, [indentId, vendorId], c);
+  if (short.length) throw bad(`Less than ordered was received of ${short.map((x) => x.name).join(', ')}. Say why in Remarks / notes.`);
+}
 
 /** Days ahead milk can be ordered for: today and the next 7, so a holiday can be skipped */
 export const MILK_DAYS_AHEAD = 7;
@@ -313,12 +345,17 @@ r.put('/site-receipts/:id', async (req, res) => {
   const day = date(req.body.receipt_date);
   if (day && day > today()) throw bad('Receipt date cannot be in the future');
   const time = req.body.receipt_time === undefined ? undefined : req.body.receipt_time ? arrivalTime(req.body.receipt_time, day ?? today()) : null;
-  const out = await tx((c) => rewriteSiteReceipt(c, Number(req.params.id), {
+  const out = await tx(async (c) => {
+    const done = await rewriteSiteReceipt(c, Number(req.params.id), {
     receipt_date: day, receipt_time: time,
     bill_no: req.body.bill_no === undefined ? undefined : String(req.body.bill_no ?? '').trim() || null,
     notes: req.body.notes === undefined ? undefined : remarks(req.body.notes),
     lines: lines<any>(req.body.lines).map((l) => ({ id: Number(l.id), qty: l.qty === undefined ? undefined : Number(l.qty), rate: l.rate === undefined ? undefined : Number(l.rate) })),
-  }));
+    });
+    const now = await one<{ indent_id: number; vendor_id: number; notes: string | null }>('SELECT indent_id, vendor_id, notes FROM site_receipts WHERE id=$1', [done.id], c);
+    await assertShortExplained(c, now!.indent_id, now!.vendor_id, now!.notes);
+    return done;
+  });
   res.json(out);
 });
 
@@ -383,6 +420,7 @@ r.post('/indents/:id/receive', need('dispatch_receive'), async (req, res) => {
         [vendorId, bill!.id, day, total, mode, no, req.user.id]);
     await savePhotos(c, 'site_receipt_id', sr!.id, req.body.photos, req.user.id);
     await refreshIndent(c, ind.id);
+    await assertShortExplained(c, ind.id, vendorId, remarks(req.body.notes));
     return { id: sr!.id, receipt_no: no };
   });
   res.status(201).json(out);
@@ -431,7 +469,7 @@ r.post('/indents/:id/:action', async (req, res) => {
       case 'reject':
       case 'send-back': {
         if (ind.status !== 'PENDING') throw bad('Indent is not awaiting approval');
-        if (u.role !== 'ADMIN' && u.role !== ind.current_stage) throw forbidden(`Awaiting ${ind.current_stage} approval`);
+        if (!canDecide(ind, u)) throw forbidden(ind.approver_id ? 'This indent was sent to the person its raiser reports to' : `Awaiting ${ind.current_stage} approval`);
         if (action === 'reject') {
           if (!comment) throw bad('Please give a reason for rejection');
           await c.query(`UPDATE indents SET status='REJECTED', current_stage=NULL, closed_at=now() WHERE id=$1`, [ind.id]);
@@ -451,7 +489,8 @@ r.post('/indents/:id/:action', async (req, res) => {
           await c.query('UPDATE indent_lines SET qty_approved=$3 WHERE id=$1 AND indent_id=$2', [l.id, ind.id, l.qty_approved]);
         }
         const ch = await chainFor(ind);
-        const stage = nextStage(ch, RANK[ind.current_stage] ?? 0);
+        // milk needs one approval: the raiser's manager, or the Ops Head
+        const stage = ind.kind === 'MILK' ? null : nextStage(ch, RANK[ind.current_stage] ?? 0);
         await c.query(`UPDATE indents SET status=$2, current_stage=$3 WHERE id=$1`, [ind.id, stage ? 'PENDING' : 'APPROVED', stage]);
         await log('APPROVE', ind.current_stage);
         break;

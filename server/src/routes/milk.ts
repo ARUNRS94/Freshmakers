@@ -4,13 +4,20 @@ import { q, one, tx, Where, nextDocNo } from '../lib/db.js';
 import { need, assertSite, hasAccess, siteFilters } from '../lib/auth.js';
 import { bad, date, forbidden, lines, must, num, today } from '../lib/http.js';
 import { APPROVED_BY, audit, stockQty } from '../lib/stock.js';
-import { checkMilkDay, loadIndent, localVendor, onlyVendorFor, SITE_VENDORS, submitIndent, SUPERVISOR } from './operations.js';
+import { APPROVER_NAME, canDecide, checkMilkDay, loadIndent, localVendor, onlyVendorFor, SITE_VENDORS, submitIndent, SUPERVISOR } from './operations.js';
 
 const r = Router();
 
 /** Milk indents with their products; quantities are in litres */
 r.get('/milk/indents', async (req, res) => {
-  const w = siteFilters(req, new Where());
+  // like siteFilters, but whoever an indent was sent to for approval sees it too
+  const w = new Where();
+  const { region_id, client_id, site_id } = req.query as Record<string, string | undefined>;
+  if (region_id) w.add('s.region_id = ?', Number(region_id));
+  if (client_id) w.add('s.client_id = ?', Number(client_id));
+  if (site_id) w.add('s.id = ?', Number(site_id));
+  if (req.user.siteIds !== null) w.add('(s.id = ANY(?) OR i.approver_id = ?)', req.user.siteIds, req.user.id);
+  if (req.query.mine === 'true') w.add(`i.status = 'PENDING' AND ${req.user.role === 'ADMIN' ? 'TRUE' : '(i.approver_id = ? OR (i.approver_id IS NULL AND i.current_stage = ?))'}`, ...(req.user.role === 'ADMIN' ? [] : [req.user.id, req.user.role]));
   w.add(`i.kind = 'MILK'`);
   const st = String(req.query.status ?? '');
   if (st === 'APPROVED') w.add(`i.status IN ('APPROVED','PARTIAL','FULFILLED','CLOSED')`);
@@ -21,7 +28,7 @@ r.get('/milk/indents', async (req, res) => {
   if (req.query.from) w.add('i.required_date >= ?', date(req.query.from));
   if (req.query.to) w.add('i.required_date <= ?', date(req.query.to));
   res.json(await q(
-    `SELECT i.id, i.indent_no, i.indent_date, i.required_date, i.status, i.current_stage, i.notes, i.site_id, i.vendor_id,
+    `SELECT i.id, i.indent_no, i.indent_date, i.required_date, i.status, i.current_stage, i.approver_id, ${APPROVER_NAME()} approver_name, i.notes, i.site_id, i.vendor_id,
             s.code site_code, s.name site_name, c.name client_name, ${SUPERVISOR()} supervisor_name, to_char(i.created_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI') applied_at,
             COALESCE(v.name, (SELECT string_agg(DISTINCT rv.name, ', ') FROM site_receipts sr JOIN vendors rv ON rv.id=sr.vendor_id WHERE sr.indent_id=i.id)) vendor_name, v.vendor_type, v.phone vendor_phone, v.address vendor_address, ${SITE_VENDORS} site_vendors,
             u.name created_by_name, ap.name approved_by_name, l.lines, l.total_qty
@@ -106,7 +113,7 @@ r.post('/milk/approve', need('milk_indents', 'view'), async (req, res) => {
       const ind = await loadIndent(id, req.user, c);
       if (ind.kind !== 'MILK') throw bad(`${ind.indent_no} is not a milk indent`);
       if (ind.status !== 'PENDING') throw bad(`${ind.indent_no} is no longer waiting for approval. Refresh the list.`);
-      if (req.user.role !== 'ADMIN' && req.user.role !== ind.current_stage) throw forbidden('Milk indents are approved by the Ops Head');
+      if (!canDecide(ind, req.user)) throw forbidden(ind.approver_id ? `${ind.indent_no} was sent to the person its raiser reports to` : 'Milk indents are approved by the Ops Head');
       await c.query(`UPDATE indents SET status='APPROVED', current_stage=NULL WHERE id=$1`, [id]);
       await c.query(`INSERT INTO indent_approvals(indent_id,stage,action,user_id) VALUES ($1,$2,'APPROVE',$3)`, [id, ind.current_stage, req.user.id]);
       await audit(c, req.user.id, 'APPROVE', 'indents', id);

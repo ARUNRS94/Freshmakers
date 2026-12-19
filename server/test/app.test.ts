@@ -16,6 +16,8 @@ Object.assign(process.env, { DATABASE_URL: url.href, PORT: '4099', LOG_LEVEL: 'e
 
 const BASE = 'http://127.0.0.1:4099/api';
 let admin = '';
+/** an employee with no login whom test staff report to, so their milk still goes to any Ops Head */
+let boss = 0;
 let db: pg.Client;
 
 async function call(path: string, { token = admin, body, method }: { token?: string; body?: unknown; method?: string } = {}) {
@@ -29,7 +31,7 @@ async function call(path: string, { token = admin, body, method }: { token?: str
 const signIn = async (login: string, password: string) => (await call('/auth/login', { token: '', body: { login, password } })).data.token as string;
 async function makeUser(role: string, scope: object) {
   const username = `${role.toLowerCase()}_t`;
-  const made = await call('/users', { body: { name: username, username, role, password: 'Temp-pass-1', ...scope } });
+  const made = await call('/users', { body: { name: username, username, role, password: 'Temp-pass-1', reports_to: boss, ...scope } });
   if (made.status === 409) return signIn(username, 'Test-pass-2'); // made by an earlier test
   assert.equal(made.status, 201, JSON.stringify(made.data));
   const first = await signIn(username, 'Temp-pass-1');
@@ -50,6 +52,7 @@ before(async () => {
   await db.connect();
   for (let i = 0; i < 50; i++) if (await fetch(`${BASE}/health`).then((r) => r.ok, () => false)) break; else await new Promise((r) => setTimeout(r, 100));
   admin = await signIn('admin', PASSWORD);
+  boss = (await db.query(`SELECT id FROM employees WHERE code='EMP0002'`)).rows[0].id;
 });
 after(async () => {
   await db?.end();
@@ -228,7 +231,7 @@ test('the dashboard adds up indents and GRNs', async () => {
   assert.deepEqual([b.indent.n, b.open.n], [a.indent.n + 1, a.open.n + 1]);
   const d = (await call(`/indents/${ind.id}`)).data;
   const vendor = lk.vendors.find((v: any) => v.item_ids.includes(milk.id));
-  assert.equal((await call(`/indents/${ind.id}/receive`, { body: { vendor_id: vendor.id, lines: [{ indent_line_id: d.lines[0].id, qty: 3 }] } })).status, 201);
+  assert.equal((await call(`/indents/${ind.id}/receive`, { body: { vendor_id: vendor.id, lines: [{ indent_line_id: d.lines[0].id, qty: 3 }], notes: 'Vendor short' } })).status, 201);
   const c = await dash();
   assert.equal(litresIn(c.grn.qty), litresIn(a.grn.qty) + 3);
   assert.equal(Math.round(c.grn.value - a.grn.value), 3 * 56);
@@ -288,7 +291,7 @@ test('an admin can correct a site GRN, and stock, the bill and the indent follow
   const ind = (await call('/milk/indents', { body: { site_id: site.id, required_date: day(0), lines: [{ item_id: milk.id, qty: 20 }] } })).data;
   await call('/milk/approve', { body: { ids: [ind.id] } });
   const d = (await call(`/indents/${ind.id}`)).data;
-  const grn = (await call(`/indents/${ind.id}/receive`, { body: { vendor_id: vendor.id, lines: [{ indent_line_id: d.lines[0].id, qty: 15 }] } })).data;
+  const grn = (await call(`/indents/${ind.id}/receive`, { body: { vendor_id: vendor.id, lines: [{ indent_line_id: d.lines[0].id, qty: 15 }], notes: 'Vendor short' } })).data;
   const sr = (await call(`/site-receipts/${grn.id}`)).data;
   const ledger = async () => (await db.query(`SELECT SUM(qty)::float q, MAX(rate)::float r, MAX(txn_date)::text d FROM stock_ledger WHERE ref_type='SITE_GRN' AND ref_id=$1`, [grn.id])).rows[0];
   const bill = async () => (await db.query(`SELECT amount::float a, tax_amount::float t, bill_date::text d, (SELECT SUM(qty)::float FROM vendor_bill_lines WHERE bill_id=b.id) q FROM vendor_bills b WHERE site_receipt_id=$1`, [grn.id])).rows[0];
@@ -351,6 +354,45 @@ test('the dashboard goes by the day the milk is needed', async () => {
   assert.deepEqual([await n(day(0), day(0)), await n(day(3), day(3))], [today0, tomorrow0 + 1]);
 });
 
+test('milk goes for approval only to the person the raiser reports to', async () => {
+  const lk = (await call('/lookups')).data;
+  const site = lk.sites[0];
+  const milk = lk.items.find((i: any) => i.is_milk);
+  const user = (name: string, role: string, more: object) => call('/users', { body: { name, username: name.toLowerCase(), role, password: 'Temp-pass-1', ...more } });
+  // the manager is not assigned to the site, and still sees and approves what is sent to them
+  const mgr = await user('Mona', 'SUPERVISOR', { reports_to: boss, site_ids: [] });
+  assert.equal(mgr.status, 201, JSON.stringify(mgr.data));
+  const mgrEmp = (await call('/users')).data.find((u: any) => u.id === mgr.data.id).employee_id;
+  const raiser = await user('Ravi', 'BARISTA', { reports_to: mgrEmp, site_ids: [site.id] });
+  assert.equal(raiser.status, 201, JSON.stringify(raiser.data));
+  const token = async (name: string) => {
+    const first = await signIn(name, 'Temp-pass-1');
+    return (await call('/auth/change-password', { token: first, body: { current: 'Temp-pass-1', next: 'Test-pass-2' } })).data.token as string;
+  };
+  const [mona, ravi] = [await token('mona'), await token('ravi')];
+  const ops = await makeUser('OPS_HEAD', { region_id: site.region_id });
+
+  const ind = (await call('/milk/indents', { token: ravi, body: { site_id: site.id, required_date: day(1), lines: [{ item_id: milk.id, qty: 5 }] } })).data;
+  const d = (await call(`/indents/${ind.id}`, { token: mona })).data;
+  assert.deepEqual([d.status, d.approver_name, d.permissions.canApprove], ['PENDING', 'Mona', true]);
+  const listed = (await call('/milk/indents?status=PENDING&mine=true', { token: mona })).data;
+  assert.deepEqual(listed.map((x: any) => x.id), [ind.id], 'only what was sent to her');
+  assert.ok((await call('/alerts', { token: mona })).data.some((a: any) => /1 milk indent to approve/.test(a.title)));
+  assert.equal((await call('/milk/indents?status=PENDING&mine=true', { token: ops })).data.some((x: any) => x.id === ind.id), false);
+  assert.equal((await call('/milk/approve', { token: ops, body: { ids: [ind.id] } })).status, 403, 'not the Ops Head');
+  assert.equal((await call(`/indents/${ind.id}/approve`, { token: ops, body: {} })).status, 403);
+  assert.equal((await call('/milk/approve', { token: mona, body: { ids: [ind.id] } })).status, 200);
+  assert.equal((await call(`/indents/${ind.id}`)).data.status, 'APPROVED', 'one approval is enough');
+
+  // Reports to is required, except for the roles at the top
+  const ravisId = raiser.data.id;
+  assert.match((await call(`/users/${ravisId}`, { method: 'PUT', body: { name: 'Ravi', role: 'BARISTA', reports_to: '' } })).data.error, /report to/);
+  assert.equal((await call(`/users/${ravisId}`, { method: 'PUT', body: { name: 'Ravi', role: 'BARISTA', reports_to: boss } })).status, 200);
+  assert.equal((await call('/users')).data.find((u: any) => u.id === ravisId).reports_to, boss);
+  assert.equal((await user('Omar', 'OPS_HEAD', {})).status, 201, 'an Ops Head reports to nobody');
+  assert.match((await user('Sam', 'SUPERVISOR', {})).data.error, /report to/);
+});
+
 test('adding a user also adds the linked employee, and that is the only way to add one', async () => {
   const people = async () => (await call('/employees')).data as any[];
   const refused = await call('/employees', { body: { code: 'EMP777', name: 'Direct' } });
@@ -361,7 +403,7 @@ test('adding a user also adds the linked employee, and that is the only way to a
   assert.match(csvAdd.errors[0].message, /Users/);
 
   const before = await people();
-  const [a, b] = await Promise.all(['Asha', 'Bala'].map((name) => call('/users', { body: { name, role: 'SUPERVISOR', employee: { phone: '98100', monthly_salary: '30000' } } })));
+  const [a, b] = await Promise.all(['Asha', 'Bala'].map((name) => call('/users', { body: { name, role: 'SUPERVISOR', reports_to: boss, employee: { phone: '98100', monthly_salary: '30000' } } })));
   assert.equal(a.status, 201, JSON.stringify(a.data));
   assert.equal(b.status, 201, JSON.stringify(b.data));
   // a site they are deployed to shows on their user, separately from the sites assigned to the login
@@ -418,7 +460,8 @@ test('milk access is separate from other indents and reports, and a GRN records 
   assert.equal((await call('/milk/approve', { body: { ids: [made.data.id] } })).status, 200);
   const line = (await call(`/indents/${made.data.id}`)).data.lines[0].id;
   const vendor = lk.vendors.find((v: any) => v.item_ids.includes(milk.id) && (!v.site_ids.length || v.site_ids.includes(site.id)));
-  const receive = (extra: object) => as(`/indents/${made.data.id}/receive`, { vendor_id: vendor.id, lines: [{ indent_line_id: line, qty: 1 }], ...extra });
+  const receive = (extra: object) => as(`/indents/${made.data.id}/receive`, { vendor_id: vendor.id, lines: [{ indent_line_id: line, qty: 1 }], notes: 'Rest to come', ...extra });
+  assert.match((await receive({ notes: '  ' })).data.error, /Less than ordered .* Remarks/, 'short, so remarks are needed');
   assert.equal((await receive({ receipt_time: '25:00' })).status, 400);
   assert.equal((await receive({ receipt_date: day(-1), receipt_time: '05:40' })).status, 201);
   assert.equal((await receive({})).status, 201);
@@ -439,7 +482,7 @@ test('every import template works with its own examples, and an export imports b
   const load = async (key: string, text: string) => (await call(`/master-data/${key}/import`, { body: { csv: text, dry_run: false } })).data;
   const masters = (await call('/master-data')).data as { key: string }[];
   // the employee file only updates people who were added as users
-  for (const code of ['EMP9000', 'EMP9001']) assert.equal((await call('/users', { body: { name: code, role: 'BARISTA', employee: { code } } })).status, 201);
+  for (const code of ['EMP9000', 'EMP9001']) assert.equal((await call('/users', { body: { name: code, role: 'BARISTA', reports_to: boss, employee: { code } } })).status, 201);
   for (const { key } of masters) {
     const t = (await call(`/master-data/${key}/template`)).data;
     assert.match((await call(`/master-data/${key}/import`, { body: { csv: csv(t, t.rows) } })).data.error, /no data rows/, key); // an untouched template adds nothing

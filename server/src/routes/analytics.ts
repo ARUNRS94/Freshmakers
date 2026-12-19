@@ -157,15 +157,18 @@ r.get('/alerts', async (req, res) => {
   }
 
   // approvals waiting on me
-  if (['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM', 'ADMIN', 'WAREHOUSE_EXEC'].includes(u.role)) {
+  if (['MANAGER', 'SUPERVISOR', 'OPS_HEAD', 'CBO', 'SCM', 'ADMIN', 'WAREHOUSE_EXEC', 'BARISTA'].includes(u.role)) {
     const w = mk();
     if (u.role === 'WAREHOUSE_EXEC') w.add(`i.status IN ('APPROVED','PARTIAL') AND i.route='WAREHOUSE'`);
     else if (u.role === 'ADMIN') w.add(`i.status='PENDING'`);
     else w.add(`i.status='PENDING' AND i.current_stage = ?`, u.role);
-    const n = await one<any>(`SELECT COUNT(*) FILTER (WHERE i.kind<>'MILK')::int n, COUNT(*) FILTER (WHERE i.kind='MILK')::int milk
-                              FROM indents i JOIN sites s ON s.id=i.site_id ${w.sql}`, w.params);
+    const n = await one<any>(`SELECT COUNT(*) FILTER (WHERE i.kind<>'MILK')::int n FROM indents i JOIN sites s ON s.id=i.site_id ${w.sql}`, w.params);
+    // milk waits for the person it was sent to (else any Ops Head), wherever its site is
+    n.milk = (await one<{ n: number }>(`SELECT COUNT(*)::int n FROM indents i WHERE i.kind='MILK' AND i.status='PENDING'
+      AND ${u.role === 'ADMIN' ? 'TRUE' : '(i.approver_id = $1 OR (i.approver_id IS NULL AND i.current_stage = $2 AND ($3::int[] IS NULL OR i.site_id = ANY($3))))'}`,
+      u.role === 'ADMIN' ? [] : [u.id, u.role, u.siteIds]))!.n;
     if (n.milk && canSeeIndent(u, 'MILK')) alerts.unshift({ type: 'ACTION', severity: 'high', title: `${n.milk} milk indent${n.milk > 1 ? 's' : ''} to approve`,
-      detail: 'Approve them together and download the list as a PDF', link: '/milk?status=PENDING' });
+      detail: 'Approve them together and download the list as a PDF', link: '/milk?status=PENDING&mine=true' });
     if (n.n && canSeeIndent(u, 'GENERAL')) alerts.unshift({ type: 'ACTION', severity: 'high', title: `${n.n} indent${n.n > 1 ? 's' : ''} need your action`,
       detail: u.role === 'WAREHOUSE_EXEC' ? 'Approved indents waiting for a delivery challan' : 'Waiting for your approval', link: '/indents?awaiting_me=true' });
   }

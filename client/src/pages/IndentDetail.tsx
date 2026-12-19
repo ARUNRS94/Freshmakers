@@ -81,13 +81,13 @@ export default function IndentDetail() {
           <Stat label="Required by">{fmtDate(d.required_date)}</Stat>
           <Stat label="Raised">{fmtDate(d.indent_date)} · {d.created_by_name}</Stat>
           {milk ? <Stat label="Vendor">{d.vendor_name ?? ([...new Set((d.site_receipts ?? []).map((r: any) => r.vendor_name))].join(', ') || (d.site_vendors ?? []).map((v: any) => v.name).join(' or ') || 'Chosen on delivery')}</Stat> : <Stat label="Priority"><Badge>{d.priority}</Badge></Stat>}
-          <Stat label="Awaiting">{d.current_stage ? ROLE_LABEL[d.current_stage] : isOpen ? (local ? 'Site GRN' : milk ? 'Delivery (site GRN)' : 'Supply Chain (fulfilment)') : '—'}</Stat>
+          <Stat label="Awaiting">{d.current_stage ? d.approver_name ?? ROLE_LABEL[d.current_stage] : isOpen ? (local ? 'Site GRN' : milk ? 'Delivery (site GRN)' : 'Supply Chain (fulfilment)') : '—'}</Stat>
         </div>
         <div className="chain" style={{ marginTop: '1rem' }}>
           {stages.map((s, i) => (
             <span key={s} className="row" style={{ gap: '.25rem' }}>
               {i > 0 && <span className="arrow">›</span>}
-              <span className={`step ${doneStages.has(s) ? 'done' : d.current_stage === s ? 'current' : ''}`}>{ROLE_LABEL[s]}</span>
+              <span className={`step ${doneStages.has(s) || (milk && d.approvals.some((a: any) => a.action === 'APPROVE')) ? 'done' : d.current_stage === s || (milk && d.status === 'PENDING') ? 'current' : ''}`}>{milk && d.approver_name ? d.approver_name : ROLE_LABEL[s]}</span>
             </span>
           ))}
           {stages.length > 0 && <span className="arrow">›</span>}
@@ -133,7 +133,7 @@ export default function IndentDetail() {
             <button className="btn btn-ghost" onClick={() => setDialog('send-back')}>Send back</button>
             <button className="btn btn-danger" onClick={() => setDialog('reject')}>Reject</button>
             <button className="btn" disabled={busy} onClick={() => act('approve', { lines: Object.entries(approved).map(([lid, v]) => ({ id: Number(lid), qty_approved: v })) })}>
-              Approve as {ROLE_LABEL[d.current_stage]}
+              {d.approver_name ? 'Approve' : `Approve as ${ROLE_LABEL[d.current_stage]}`}
             </button>
           </div>
         )}

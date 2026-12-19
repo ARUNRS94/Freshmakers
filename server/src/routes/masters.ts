@@ -226,11 +226,11 @@ r.put('/site-item-settings', need('site_levels'), async (req, res) => {
 r.get('/users', async (_req, res) => {
   const users = await q<any>(
     `SELECT u.id, COALESCE(e.name, u.name) name, u.name account_name, u.email, u.username, u.must_change_password, u.role, u.region_id, u.vendor_id, u.employee_id, u.active, u.created_at,
-            r.name region_name, v.name vendor_name, ro.name role_name, ro.scope role_scope, e.name employee_name, e.code employee_code,
+            r.name region_name, v.name vendor_name, ro.name role_name, ro.scope role_scope, e.name employee_name, e.code employee_code, e.reports_to,
             COALESCE(array_agg(us.site_id) FILTER (WHERE us.site_id IS NOT NULL), '{}') site_ids
      FROM users u LEFT JOIN regions r ON r.id=u.region_id LEFT JOIN vendors v ON v.id=u.vendor_id
      JOIN roles ro ON ro.code=u.role LEFT JOIN employees e ON e.id=u.employee_id
-     LEFT JOIN user_sites us ON us.user_id=u.id GROUP BY u.id, r.name, v.name, ro.name, ro.scope, e.name, e.code ORDER BY ro.name, u.name`);
+     LEFT JOIN user_sites us ON us.user_id=u.id GROUP BY u.id, r.name, v.name, ro.name, ro.scope, e.name, e.code, e.reports_to ORDER BY ro.name, u.name`);
   // sites they also reach without being assigned: where their employee is deployed today, and below them in the hierarchy map
   await Promise.all(users.filter((u) => u.role_scope === 'SITES').map(async (u) => {
     const from = await siteSources(u.id, u.employee_id);
@@ -281,6 +281,9 @@ async function createEmployee(c: PoolClient, name: string, role: string, email: 
     [code, name, designation, str(e?.phone) ?? null, email ?? null, e?.joining_date || null, num(e?.monthly_salary) ?? null, num(e?.room_rent) ?? 0, num(e?.reports_to) ?? null], c))!;
 }
 
+/** Roles at the top, or outside the staff, who report to nobody; everyone else must say who they report to */
+export const NO_MANAGER = ['ADMIN', 'VENDOR', 'OPS_HEAD', 'CBO'];
+
 async function saveUser(id: number | null, b: any, by: AuthUser) {
   await guardAdmin(by, id, b.role);
   if (id === by.id && (b.active === false || (b.role !== undefined && b.role !== by.role))) throw bad('You cannot disable your own account or change your own role');
@@ -301,11 +304,21 @@ async function saveUser(id: number | null, b: any, by: AuthUser) {
     const taken = await one<{ login: string }>('SELECT COALESCE(username, email) login FROM users WHERE employee_id=$1 AND id IS DISTINCT FROM $2', [employeeId, id]);
     if (taken) throw bad(`That employee already has a login: ${taken.login}`);
   }
+  // who they report to is kept on their employee record; their milk indents go to that person for approval
+  const reportsTo = b.reports_to === undefined ? undefined : num(b.reports_to) ?? null;
+  const linked = addEmployee ? 'new' : employeeId === undefined ? before?.employee_id ?? null : employeeId;
+  if (linked && role && !NO_MANAGER.includes(role)) {
+    const has = reportsTo !== undefined ? reportsTo : addEmployee ? num(b.employee?.reports_to) ?? null
+      : (await one<{ reports_to: number | null }>('SELECT reports_to FROM employees WHERE id=$1', [linked]))?.reports_to ?? null;
+    if (!has && (reportsTo !== undefined || addEmployee)) throw bad('Choose who they report to');
+  }
+  if (reportsTo && linked && linked !== 'new' && reportsTo === linked) throw bad('A person cannot report to themselves');
   return tx(async (c) => {
     let userId = id;
+    if (reportsTo !== undefined && linked && linked !== 'new') await c.query('UPDATE employees SET reports_to=$2 WHERE id=$1 AND reports_to IS DISTINCT FROM $2', [linked, reportsTo]);
     if (addEmployee) {
       if (!name || !role) throw bad('Name and role are required');
-      const e = await createEmployee(c, name, role, email, b.employee);
+      const e = await createEmployee(c, name, role, email, { ...b.employee, reports_to: reportsTo ?? b.employee?.reports_to });
       employeeId = e.id;
       // staff without an email sign in with their employee code
       if (!email && !username) {
